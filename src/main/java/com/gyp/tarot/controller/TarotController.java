@@ -6,6 +6,7 @@ import com.gyp.tarot.enums.AiGuardConstant;
 import com.gyp.tarot.enums.ApiPathConstant;
 import com.gyp.tarot.enums.ArcanaType;
 import com.gyp.tarot.enums.DeckScope;
+import com.gyp.tarot.model.DailySingleDrawStatusView;
 import com.gyp.tarot.model.PageResponse;
 import com.gyp.tarot.model.TarotCard;
 import com.gyp.tarot.model.TarotCardDetailView;
@@ -19,6 +20,8 @@ import com.gyp.tarot.model.TarotSessionDetailView;
 import com.gyp.tarot.model.TarotSessionSummaryView;
 import com.gyp.tarot.model.TarotSpreadView;
 import com.gyp.tarot.security.AuthenticatedUser;
+import com.gyp.tarot.service.AntiCrawlerService;
+import com.gyp.tarot.service.DailySingleDrawService;
 import com.gyp.tarot.service.TarotDeckService;
 import com.gyp.tarot.service.TarotKnowledgeService;
 import com.gyp.tarot.service.TarotReadingService;
@@ -73,41 +76,83 @@ public class TarotController {
     private final TarotAiGuardProperties aiGuardProperties;
 
     /**
+     * 每日单牌配额与结果缓存服务。
+     */
+    private final DailySingleDrawService dailySingleDrawService;
+
+    /**
+     * 反爬虫与设备指纹解析服务。
+     */
+    private final AntiCrawlerService antiCrawlerService;
+
+    /**
      * 构造塔罗占卜 REST 接口控制器。
      *
-     * @param tarotDeckService      塔罗牌组与随机抽牌服务
-     * @param tarotKnowledgeService 塔罗牌义 RAG 知识库服务
-     * @param tarotReadingService   塔罗 AI 占卜解读业务服务
-     * @param tarotSpreadService    塔罗牌阵定义查询服务
-     * @param aiGuardProperties     AI 防护配置属性
+     * @param tarotDeckService       塔罗牌组与随机抽牌服务
+     * @param tarotKnowledgeService  塔罗牌义 RAG 知识库服务
+     * @param tarotReadingService    塔罗 AI 占卜解读业务服务
+     * @param tarotSpreadService     塔罗牌阵定义查询服务
+     * @param aiGuardProperties      AI 防护配置属性
+     * @param dailySingleDrawService 每日单牌配额服务
+     * @param antiCrawlerService     反爬虫与设备指纹服务
      */
     public TarotController(
             TarotDeckService tarotDeckService,
             TarotKnowledgeService tarotKnowledgeService,
             TarotReadingService tarotReadingService,
             TarotSpreadService tarotSpreadService,
-            TarotAiGuardProperties aiGuardProperties
+            TarotAiGuardProperties aiGuardProperties,
+            DailySingleDrawService dailySingleDrawService,
+            AntiCrawlerService antiCrawlerService
     ) {
         this.tarotDeckService = tarotDeckService;
         this.tarotKnowledgeService = tarotKnowledgeService;
         this.tarotReadingService = tarotReadingService;
         this.tarotSpreadService = tarotSpreadService;
         this.aiGuardProperties = aiGuardProperties;
+        this.dailySingleDrawService = dailySingleDrawService;
+        this.antiCrawlerService = antiCrawlerService;
     }
 
     /**
-     * 离线抽牌接口（公开接口，不调用大模型）。
+     * 离线抽牌接口（公开接口，不调用大模型）；抽取单牌（{@code count=1}）每天限抽一次。
      *
-     * @param count 抽取张数
-     * @param scope 牌组抽取范围
+     * @param count          抽取张数
+     * @param scope          牌组抽取范围
+     * @param currentUser    当前已认证用户（游客为 {@code null}）
+     * @param servletRequest HTTP 请求对象
      * @return 抽取出的塔罗牌列表
      */
     @GetMapping(ApiPathConstant.TAROT_DRAW)
     public List<TarotCard> draw(
             @RequestParam(defaultValue = AgentConstant.DEFAULT_CARD_COUNT_PARAM) int count,
-            @RequestParam(defaultValue = ApiPathConstant.DEFAULT_DECK_SCOPE_PARAM) DeckScope scope
+            @RequestParam(defaultValue = ApiPathConstant.DEFAULT_DECK_SCOPE_PARAM) DeckScope scope,
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            HttpServletRequest servletRequest
     ) {
+        if (count == AgentConstant.MIN_CARD_COUNT) {
+            String clientIp = OracleController.extractClientIp(servletRequest, aiGuardProperties.isTrustProxyHeaders());
+            String deviceId = antiCrawlerService.resolvePrimaryDeviceId(servletRequest, clientIp);
+            return dailySingleDrawService.drawDailySingleCard(scope, currentUser, clientIp, deviceId);
+        }
         return tarotDeckService.drawCards(count, scope);
+    }
+
+    /**
+     * 查询当前用户或游客（按设备标识 + 来源 IP）今日离线单牌的抽取状态及牌面快照（公开接口）。
+     *
+     * @param currentUser    当前已认证用户（游客为 {@code null}）
+     * @param servletRequest HTTP 请求对象
+     * @return 今日单牌抽取状态视图
+     */
+    @GetMapping(ApiPathConstant.TAROT_DRAW_DAILY)
+    public DailySingleDrawStatusView dailySingleDrawStatus(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            HttpServletRequest servletRequest
+    ) {
+        String clientIp = OracleController.extractClientIp(servletRequest, aiGuardProperties.isTrustProxyHeaders());
+        String deviceId = antiCrawlerService.resolvePrimaryDeviceId(servletRequest, clientIp);
+        return dailySingleDrawService.getTodayStatus(currentUser, clientIp, deviceId);
     }
 
     /**

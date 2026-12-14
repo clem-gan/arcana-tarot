@@ -253,6 +253,132 @@ public class TarotKnowledgeService {
     }
 
     /**
+     * 按牌数与提问主题精准精简生成 RAG 参考上下文，大幅降低输入 Token 消耗：
+     * - 6~10 张大牌阵（如凯尔特十字）：不再拼长文，主 Prompt 已有牌名/牌位/关键词；
+     * - 4~5 张牌阵：每张牌仅附当前抽中正/逆位的核心义摘要（≤60 字）；
+     * - 1~3 张小牌阵：每张牌仅附当前抽中正/逆位核心摘要（≤90 字）+ 匹配问题场景的 1 条指引（≤60 字）。
+     *
+     * @param drawnCards 本次抽取的有序牌列表
+     * @param question   用户提问文本（用于定向匹配场景指引）
+     * @return 精简后的定向参考文本
+     */
+    public String buildCompactDrawnCardsReference(List<DrawnCard> drawnCards, String question) {
+        if (drawnCards == null || drawnCards.isEmpty() || drawnCards.size() >= 6) {
+            return "";
+        }
+        KnowledgeSnapshot current = this.snapshot;
+        int maxMeaningChars = drawnCards.size() <= 3
+                ? RagConstant.COMPACT_REF_LEN_SMALL_SPREAD
+                : RagConstant.COMPACT_REF_LEN_MEDIUM_SPREAD;
+        String scenarioCategory = drawnCards.size() <= 3 ? detectScenarioCategory(question) : null;
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < drawnCards.size(); i++) {
+            DrawnCard drawn = drawnCards.get(i);
+            ParsedKnowledgeDoc doc = findDocForCard(current, drawn.entity());
+            if (doc == null) {
+                continue;
+            }
+            String orientTitle = drawn.reversed() ? RagConstant.SECTION_REVERSED : RagConstant.SECTION_UPRIGHT;
+            String orientLabel = drawn.reversed()
+                    ? AgentConstant.ORIENTATION_REVERSED.getValue()
+                    : AgentConstant.ORIENTATION_UPRIGHT.getValue();
+            String coreText = compactExcerpt(doc.sectionMap().get(orientTitle), maxMeaningChars);
+            String scenarioText = scenarioCategory != null
+                    ? extractMatchingScenario(doc.sectionMap().get(RagConstant.SECTION_SCENARIOS), scenarioCategory)
+                    : "";
+            if (coreText.isEmpty() && scenarioText.isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(i + 1).append(". ").append(doc.nameZh()).append('(').append(orientLabel).append(")：")
+                    .append(coreText);
+            if (!scenarioText.isEmpty()) {
+                sb.append("；指引：").append(scenarioText);
+            }
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 按提问关键词定位最匹配的塔罗分场景指引类别。
+     *
+     * @param question 用户提问
+     * @return 场景类别关键词（感情/事业/财务/身心）
+     */
+    private String detectScenarioCategory(String question) {
+        if (question == null || question.isBlank()) {
+            return "身心";
+        }
+        String q = question.toLowerCase(Locale.ROOT);
+        if (q.contains("感情") || q.contains("恋爱") || q.contains("喜欢") || q.contains("复合")
+                || q.contains("婚姻") || q.contains("暧昧") || q.contains("对象") || q.contains("伴侣")
+                || q.contains("桃花") || q.contains("情感")) {
+            return "感情";
+        }
+        if (q.contains("工作") || q.contains("事业") || q.contains("职场") || q.contains("跳槽")
+                || q.contains("转行") || q.contains("学业") || q.contains("考试") || q.contains("面试")
+                || q.contains("项目") || q.contains("创业") || q.contains("升职")) {
+            return "事业";
+        }
+        if (q.contains("钱") || q.contains("财") || q.contains("投资") || q.contains("收入")
+                || q.contains("理财") || q.contains("生意") || q.contains("薪资") || q.contains("副业")) {
+            return "财务";
+        }
+        return "身心";
+    }
+
+    /**
+     * 从分场景章节中提取与目标类别匹配的单条精简指引。
+     *
+     * @param scenariosSection 分场景章节全文
+     * @param category         场景关键词
+     * @return 精简后的单条指引（未命中则返回空串）
+     */
+    private String extractMatchingScenario(String scenariosSection, String category) {
+        if (scenariosSection == null || scenariosSection.isBlank() || category == null) {
+            return "";
+        }
+        for (String rawLine : scenariosSection.split("\\R")) {
+            String line = rawLine.trim();
+            if (line.contains(category)) {
+                String cleaned = line.replaceFirst("^[-*•]\\s*", "").replace("**", "");
+                int colonIdx = cleaned.indexOf('：');
+                if (colonIdx > 0 && colonIdx + 1 < cleaned.length()) {
+                    cleaned = cleaned.substring(colonIdx + 1).trim();
+                }
+                return compactExcerpt(cleaned, RagConstant.COMPACT_SCENARIO_LEN);
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 清理 Markdown 加粗与多余空白并截断为紧凑摘要文本。
+     *
+     * @param text     原始章节文本
+     * @param maxChars 最大保留字符数
+     * @return 紧凑摘要文本
+     */
+    private String compactExcerpt(String text, int maxChars) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String normalized = text.replace("**", "").replaceAll("\\s+", " ").trim();
+        if (normalized.length() <= maxChars) {
+            return normalized;
+        }
+        String slice = normalized.substring(0, maxChars);
+        int lastPeriod = slice.lastIndexOf('。');
+        if (lastPeriod >= maxChars / 2) {
+            return slice.substring(0, lastPeriod + 1);
+        }
+        return slice + "...";
+    }
+
+    /**
      * 为单次抽牌结果精确拼装权威的 RAG 牌面深度解析上下文，直接注入解牌 Prompt。
      *
      * @param drawnCards 本次抽取的有序牌列表

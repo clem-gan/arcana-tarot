@@ -1,10 +1,10 @@
 import {
   apiRequest,
   clearAuthSession,
-  continueOracle,
+  continueOracleStream,
   getStoredUser,
   getToken,
-  invokeOracle,
+  invokeOracleStream,
   saveAuthSession,
   setUnauthorizedHandler
 } from '/js/api.js';
@@ -142,6 +142,8 @@ function switchView(viewName) {
   }
   if (viewName === 'history') {
     loadHistory();
+  } else if (viewName === 'single') {
+    loadDailySingleStatus();
   }
 }
 
@@ -173,6 +175,7 @@ function updateAuthUi() {
     aiInvokeBtn.textContent = '登录后开启 AI 解牌';
   }
   renderSpreadSelector();
+  loadDailySingleStatus();
 }
 
 /* ===========================
@@ -331,37 +334,93 @@ async function renderRagCardsPanel(cards, panelId, gridId) {
 }
 
 /* ===========================
-   每日单牌（游客免登录）
+   每日单牌（每日限抽一次）
    =========================== */
+async function renderSingleCardResult(card, animateFlip = true) {
+  const enriched = [{ ...card, positionIndex: 1, positionName: '当下指引' }];
+  const arena = document.getElementById('singleCardArena');
+  arena.innerHTML = '';
+  const shell = renderTarotCardElement(enriched[0], {
+    size: 'lg',
+    flipped: !animateFlip,
+    interactive: true,
+    showPosition: true,
+    onClick: (cardData, el) => {
+      if (!el.classList.contains('is-flipped')) {
+        el.classList.add('is-flipped');
+      } else if (cardData.code) {
+        openCardDrawer(cardData.code, Boolean(cardData.reversed));
+      }
+    }
+  });
+  arena.appendChild(shell);
+  if (animateFlip) {
+    setTimeout(() => shell.classList.add('is-flipped'), 260);
+  }
+  await renderRagCardsPanel(enriched, 'singleRagPanel', 'singleRagCardsGrid');
+}
+
+function applyDailySingleLockedState(dateStr) {
+  const btn = document.getElementById('guestSingleDrawBtn');
+  const rule = document.getElementById('singleQuietRule');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '今日已抽取（明日 00:00 重置）';
+  }
+  if (rule) {
+    const suffix = dateStr ? `（${dateStr}）` : '';
+    rule.textContent = `今日单牌已抽取${suffix} · 每天仅可抽取一次，点击牌面可查阅完整典籍`;
+  }
+}
+
+function resetDailySingleUnlockedState() {
+  const btn = document.getElementById('guestSingleDrawBtn');
+  const rule = document.getElementById('singleQuietRule');
+  if (btn) {
+    btn.disabled = false;
+    btn.textContent = '抽取今日单牌';
+  }
+  if (rule) {
+    rule.textContent = '诚意一念 · 每日限抽一张，无需登录即查正逆位典籍';
+  }
+}
+
+async function loadDailySingleStatus() {
+  try {
+    const status = await apiRequest('/api/tarot/draw/daily', { auth: Boolean(getToken()) });
+    if (status?.drawnToday && status?.card) {
+      await renderSingleCardResult(status.card, false);
+      applyDailySingleLockedState(status.date);
+    } else if (status?.drawnToday) {
+      applyDailySingleLockedState(status.date);
+    } else {
+      resetDailySingleUnlockedState();
+    }
+  } catch {
+    // 静默回退，由点击抽牌时后端最终校验兜底
+  }
+}
+
 async function handleGuestSingleDraw() {
   const btn = document.getElementById('guestSingleDrawBtn');
   btn.disabled = true;
+  let lockedToday = false;
   try {
-    const cards = await apiRequest('/api/tarot/draw?count=1&scope=FULL_78', { auth: false });
-    const enriched = cards.map((c) => ({ ...c, positionIndex: 1, positionName: '当下指引' }));
-    const arena = document.getElementById('singleCardArena');
-    arena.innerHTML = '';
-    const shell = renderTarotCardElement(enriched[0], {
-      size: 'lg',
-      flipped: false,
-      interactive: true,
-      showPosition: true,
-      onClick: (cardData, el) => {
-        if (!el.classList.contains('is-flipped')) {
-          el.classList.add('is-flipped');
-        } else if (cardData.code) {
-          openCardDrawer(cardData.code, Boolean(cardData.reversed));
-        }
-      }
-    });
-    arena.appendChild(shell);
-    setTimeout(() => shell.classList.add('is-flipped'), 260);
-    await renderRagCardsPanel(enriched, 'singleRagPanel', 'singleRagCardsGrid');
-    toast('今日单牌已抽出', 'success');
+    const cards = await apiRequest('/api/tarot/draw?count=1&scope=FULL_78', { auth: Boolean(getToken()) });
+    await renderSingleCardResult(cards[0], true);
+    applyDailySingleLockedState(new Date().toISOString().slice(0, 10));
+    lockedToday = true;
+    toast('今日单牌已抽出（每日仅限一次）', 'success');
   } catch (err) {
     toast(err.message, 'error');
+    if (err.status === 429) {
+      lockedToday = true;
+      await loadDailySingleStatus();
+    }
   } finally {
-    btn.disabled = false;
+    if (!lockedToday) {
+      btn.disabled = false;
+    }
   }
 }
 
@@ -431,6 +490,36 @@ function renderArenaCards(cards) {
   }
 }
 
+function createStreamMarkdownRenderer(containerEl) {
+  let rawText = '';
+  let rafScheduled = false;
+
+  const paint = (withCursor) => {
+    const html = renderMarkdown(rawText || '');
+    const cursor = withCursor ? '<span class="streaming-cursor" aria-hidden="true"></span>' : '';
+    containerEl.innerHTML = html ? `${html}${cursor}` : cursor;
+  };
+
+  paint(true);
+  return {
+    append(delta) {
+      if (!delta) return;
+      rawText += delta;
+      if (!rafScheduled) {
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          paint(true);
+        });
+      }
+    },
+    finish(finalText) {
+      if (finalText) rawText = finalText;
+      paint(false);
+    }
+  };
+}
+
 async function handleAiInvoke() {
   if (!getToken() || !state.user) {
     toast('请先登录后使用多牌阵与 AI 解读', 'error');
@@ -449,32 +538,51 @@ async function handleAiInvoke() {
 
   try {
     const spread = state.spreads.find((s) => s.code === state.selectedSpreadCode);
-    const res = await invokeOracle({
-      question,
-      spreadType: state.selectedSpreadCode,
-      cardCount: spread?.cardCount || null
-    });
-    state.currentSessionId = res.sessionId;
-    const positionedCards = (res.cards || []).map((c, idx) => ({
-      ...c,
-      positionIndex: idx + 1,
-      positionName: spread?.positions?.[idx]?.positionName || `第 ${idx + 1} 张`,
-      positionMeaning: spread?.positions?.[idx]?.positionMeaning || ''
-    }));
+    const bodyEl = document.getElementById('aiInterpretationBody');
+    let streamRenderer = null;
+    let ragPromise = null;
 
-    document.getElementById('readingResultStage').style.display = 'block';
-    document.getElementById('activeSpreadTitle').textContent = res.spreadType || spread?.name || '占卜结果';
-    document.getElementById('activeSpreadMeta').textContent = `${positionedCards.length} 张牌`;
-    renderArenaCards(positionedCards);
+    await invokeOracleStream(
+      {
+        question,
+        spreadType: state.selectedSpreadCode,
+        cardCount: spread?.cardCount || null
+      },
+      {
+        onMeta: (meta) => {
+          state.currentSessionId = meta.sessionId;
+          const positionedCards = (meta.cards || []).map((c, idx) => ({
+            ...c,
+            positionIndex: idx + 1,
+            positionName: spread?.positions?.[idx]?.positionName || `第 ${idx + 1} 张`,
+            positionMeaning: spread?.positions?.[idx]?.positionMeaning || ''
+          }));
+          document.getElementById('readingResultStage').style.display = 'block';
+          document.getElementById('activeSpreadTitle').textContent = meta.spreadType || spread?.name || '占卜结果';
+          document.getElementById('activeSpreadMeta').textContent = `${positionedCards.length} 张牌`;
+          renderArenaCards(positionedCards);
 
-    document.getElementById('aiResultPanel').style.display = 'block';
-    document.getElementById('sessionIdBadge').textContent = `会话 ${res.sessionId.slice(0, 8)}`;
-    document.getElementById('aiInterpretationBody').innerHTML = renderMarkdown(res.interpretation);
-    document.getElementById('chatFollowupBox').style.display = 'flex';
-    document.getElementById('chatThread').innerHTML = '';
+          document.getElementById('aiResultPanel').style.display = 'block';
+          document.getElementById('sessionIdBadge').textContent = `会话 ${meta.sessionId.slice(0, 8)}`;
+          document.getElementById('chatFollowupBox').style.display = 'none';
+          document.getElementById('chatThread').innerHTML = '';
+          streamRenderer = createStreamMarkdownRenderer(bodyEl);
+          ragPromise = renderRagCardsPanel(positionedCards, 'ragCardsPanel', 'ragCardsGrid');
+          document.getElementById('readingResultStage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        },
+        onDelta: (payload) => {
+          streamRenderer?.append(payload?.delta || '');
+        },
+        onDone: (done) => {
+          streamRenderer?.finish(done?.interpretation || '');
+          document.getElementById('chatFollowupBox').style.display = 'flex';
+        }
+      }
+    );
 
-    await renderRagCardsPanel(positionedCards, 'ragCardsPanel', 'ragCardsGrid');
-    document.getElementById('readingResultStage').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (ragPromise) {
+      await ragPromise;
+    }
     toast('AI 解读已完成', 'success');
   } catch (err) {
     toast(err.message, 'error');
@@ -500,13 +608,25 @@ async function handleChatSend() {
   thread.appendChild(userBubble);
   input.value = '';
 
+  const aiBubble = document.createElement('div');
+  aiBubble.className = 'chat-bubble is-assistant markdown-body';
+  thread.appendChild(aiBubble);
+  const streamRenderer = createStreamMarkdownRenderer(aiBubble);
+
   try {
-    const res = await continueOracle({ sessionId: state.currentSessionId, message });
-    const aiBubble = document.createElement('div');
-    aiBubble.className = 'chat-bubble is-assistant markdown-body';
-    aiBubble.innerHTML = renderMarkdown(res.reply);
-    thread.appendChild(aiBubble);
+    await continueOracleStream(
+      { sessionId: state.currentSessionId, message },
+      {
+        onDelta: (payload) => streamRenderer.append(payload?.delta || ''),
+        onDone: (done) => streamRenderer.finish(done?.reply || '')
+      }
+    );
   } catch (err) {
+    if (!aiBubble.textContent.trim()) {
+      aiBubble.remove();
+    } else {
+      streamRenderer.finish();
+    }
     toast(err.message, 'error');
   } finally {
     btn.disabled = false;

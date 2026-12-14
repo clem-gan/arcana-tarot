@@ -47,7 +47,22 @@ public class TarotAgentProperties {
     /**
      * 是否开启流式输出。
      */
-    private boolean stream = false;
+    private boolean stream = RagConstant.DEFAULT_STREAM_ENABLED;
+
+    /**
+     * 单次调用大模型的最大输出 Token 上限。
+     */
+    private int maxTokens = RagConstant.DEFAULT_MAX_TOKENS;
+
+    /**
+     * 多轮追问滑动窗口保留的最近对话轮数。
+     */
+    private int maxHistoryRounds = RagConstant.DEFAULT_MAX_HISTORY_ROUNDS;
+
+    /**
+     * 是否在 ReActAgent 上额外挂载 RAGMode.GENERIC 自动检索（默认关闭以避免与精准定向注入重复）。
+     */
+    private boolean attachAgentGenericRag = false;
 
     /**
      * AgentScope 多轮会话持久化配置。
@@ -196,6 +211,60 @@ public class TarotAgentProperties {
      */
     public void setStream(boolean stream) {
         this.stream = stream;
+    }
+
+    /**
+     * 获取单次模型最大输出 Token 上限。
+     *
+     * @return 最大输出 Token 数
+     */
+    public int getMaxTokens() {
+        return maxTokens;
+    }
+
+    /**
+     * 设置单次模型最大输出 Token 上限。
+     *
+     * @param maxTokens 最大输出 Token 数
+     */
+    public void setMaxTokens(int maxTokens) {
+        this.maxTokens = maxTokens;
+    }
+
+    /**
+     * 获取多轮追问滑动窗口保留的最近对话轮数。
+     *
+     * @return 最大保留历史轮数
+     */
+    public int getMaxHistoryRounds() {
+        return maxHistoryRounds;
+    }
+
+    /**
+     * 设置多轮追问滑动窗口保留的最近对话轮数。
+     *
+     * @param maxHistoryRounds 最大保留历史轮数
+     */
+    public void setMaxHistoryRounds(int maxHistoryRounds) {
+        this.maxHistoryRounds = maxHistoryRounds;
+    }
+
+    /**
+     * 获取是否在智能体层挂载通用 RAG 检索。
+     *
+     * @return 是否启用通用 RAG 检索
+     */
+    public boolean isAttachAgentGenericRag() {
+        return attachAgentGenericRag;
+    }
+
+    /**
+     * 设置是否在智能体层挂载通用 RAG 检索。
+     *
+     * @param attachAgentGenericRag 是否启用通用 RAG 检索
+     */
+    public void setAttachAgentGenericRag(boolean attachAgentGenericRag) {
+        this.attachAgentGenericRag = attachAgentGenericRag;
     }
 
     /**

@@ -37,17 +37,29 @@ import com.gyp.tarot.security.AuthenticatedUser;
 import com.gyp.tarot.service.TarotDeckService.DrawnCard;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.event.AgentResultEvent;
+import io.agentscope.core.event.ModelCallEndEvent;
+import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.model.ChatUsage;
 import io.agentscope.core.state.AgentStateStore;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.Disposable;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -57,6 +69,16 @@ import java.util.stream.IntStream;
  */
 @Service
 public class TarotReadingService {
+
+    /**
+     * 日志记录器。
+     */
+    private static final Logger log = LoggerFactory.getLogger(TarotReadingService.class);
+
+    /**
+     * SSE 流式响应超时时间（毫秒）。
+     */
+    private static final long SSE_TIMEOUT_MS = 180_000L;
 
     /**
      * 塔罗抽牌与牌库服务。
@@ -124,21 +146,27 @@ public class TarotReadingService {
     private final TransactionTemplate transactionTemplate;
 
     /**
+     * 每日单牌配额控制服务。
+     */
+    private final DailySingleDrawService dailySingleDrawService;
+
+    /**
      * 构造塔罗占卜核心业务服务。
      *
-     * @param tarotDeckService      抽牌服务
-     * @param tarotKnowledgeService RAG 知识库服务
-     * @param aiUsageGuardService   AI 安全防护服务
-     * @param tarotAgent            AgentScope 智能体
-     * @param agentStateStore       智能体状态存储
-     * @param spreadMapper          牌阵 Mapper
-     * @param spreadPositionMapper  牌位 Mapper
-     * @param cardMapper            塔罗牌 Mapper
-     * @param sessionMapper         会话 Mapper
-     * @param sessionCardMapper     抽牌明细 Mapper
-     * @param sessionMessageMapper  会话消息 Mapper
-     * @param userMapper            用户 Mapper
-     * @param transactionTemplate   编程式事务模板
+     * @param tarotDeckService       抽牌服务
+     * @param tarotKnowledgeService  RAG 知识库服务
+     * @param aiUsageGuardService    AI 安全防护服务
+     * @param tarotAgent             AgentScope 智能体
+     * @param agentStateStore        智能体状态存储
+     * @param spreadMapper           牌阵 Mapper
+     * @param spreadPositionMapper   牌位 Mapper
+     * @param cardMapper             塔罗牌 Mapper
+     * @param sessionMapper          会话 Mapper
+     * @param sessionCardMapper      抽牌明细 Mapper
+     * @param sessionMessageMapper   会话消息 Mapper
+     * @param userMapper             用户 Mapper
+     * @param transactionTemplate    编程式事务模板
+     * @param dailySingleDrawService 每日单牌配额服务
      */
     public TarotReadingService(
             TarotDeckService tarotDeckService,
@@ -153,7 +181,8 @@ public class TarotReadingService {
             TarotSessionCardMapper sessionCardMapper,
             TarotSessionMessageMapper sessionMessageMapper,
             UserMapper userMapper,
-            TransactionTemplate transactionTemplate
+            TransactionTemplate transactionTemplate,
+            DailySingleDrawService dailySingleDrawService
     ) {
         this.tarotDeckService = tarotDeckService;
         this.tarotKnowledgeService = tarotKnowledgeService;
@@ -168,6 +197,7 @@ public class TarotReadingService {
         this.sessionMessageMapper = sessionMessageMapper;
         this.userMapper = userMapper;
         this.transactionTemplate = transactionTemplate;
+        this.dailySingleDrawService = dailySingleDrawService;
     }
 
     /**
@@ -266,56 +296,17 @@ public class TarotReadingService {
             String clientIp,
             String endpoint
     ) {
-        if (request == null || request.question() == null || request.question().isBlank()) {
-            throw new IllegalArgumentException(AgentConstant.ERROR_QUESTION_BLANK.getValue());
-        }
-        String trimmedQuestion = request.question().trim();
-        if (trimmedQuestion.length() > AgentConstant.MAX_QUESTION_LENGTH) {
-            throw new IllegalArgumentException(
-                    AgentConstant.ERROR_QUESTION_TOO_LONG.getValue().formatted(AgentConstant.MAX_QUESTION_LENGTH)
-            );
-        }
-        String sessionId = resolveNewSessionId(request.sessionId(), headerSessionId);
-        String agentUserId = resolveAgentUserId(request.userId(), headerUserId, null);
-        Long dbUserId = resolveDbUserId(agentUserId);
-
-        String requestedSpread = request.resolvedSpreadType();
-        TarotSpreadEntity spread = findEnabledSpread(requestedSpread);
-        List<TarotSpreadPositionEntity> positions = spread == null
-                ? List.of()
-                : spreadPositionMapper.selectList(
-                        new LambdaQueryWrapper<TarotSpreadPositionEntity>()
-                                .eq(TarotSpreadPositionEntity::getSpreadId, spread.getId())
-                                .orderByAsc(TarotSpreadPositionEntity::getPositionIndex)
-                );
-
-        int cardCount;
-        if (spread != null) {
-            // 预设牌阵严格锁定牌阵规定张数，防止恶意传入 cardCount=78 膨胀 Prompt Token
-            cardCount = spread.getCardCount();
-        } else {
-            cardCount = request.resolvedCardCount();
-            if (cardCount > AgentConstant.MAX_CUSTOM_CARD_COUNT) {
-                throw new IllegalArgumentException(
-                        AgentConstant.ERROR_CUSTOM_CARD_COUNT_EXCEEDED.getValue()
-                                .formatted(AgentConstant.MAX_CUSTOM_CARD_COUNT)
-                );
-            }
-        }
-        DeckScope deckScope = spread != null && spread.getDeckScope() != null
-                ? spread.getDeckScope()
-                : DeckScope.FULL_78;
-        String spreadLabel = spread != null ? spread.getName() : requestedSpread;
-
-        List<DrawnCard> drawnCards = tarotDeckService.drawCardEntities(cardCount, deckScope);
-        String prompt = buildPrompt(trimmedQuestion, spreadLabel, drawnCards, positions);
-
-        RuntimeContext runtimeContext = RuntimeContext.builder()
-                .userId(agentUserId)
-                .sessionId(sessionId)
-                .build();
+        PreparedReading prepared = prepareReading(request, headerSessionId, headerUserId, guardUser);
         long startNs = System.nanoTime();
-        Msg reply = tarotAgent.call(prompt, runtimeContext).block();
+        Msg reply;
+        try {
+            reply = tarotAgent.call(prepared.prompt(), prepared.runtimeContext()).block();
+        } catch (RuntimeException ex) {
+            if (prepared.acquiredDailyAiSingle() && guardUser != null) {
+                dailySingleDrawService.releaseDailyAiSingleQuota(guardUser.userId());
+            }
+            throw ex;
+        }
         long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
         String interpretation = extractText(reply);
         if (guardUser != null) {
@@ -324,45 +315,173 @@ public class TarotReadingService {
                     clientIp,
                     endpoint,
                     reply != null ? reply.getChatUsage() : null,
-                    prompt,
+                    prepared.prompt(),
                     interpretation,
                     durationMs
             );
         }
 
-        transactionTemplate.executeWithoutResult(status -> {
-            TarotSessionEntity session = new TarotSessionEntity();
-            session.setSessionId(sessionId);
-            session.setUserId(dbUserId);
-            session.setSpreadId(spread != null ? spread.getId() : null);
-            session.setQuestion(trimmedQuestion);
-            session.setSummary(abbreviate(interpretation, AgentConstant.SUMMARY_MAX_LENGTH));
-            session.setStatus(SessionStatus.ACTIVE);
-            sessionMapper.insert(session);
+        persistReadingResult(prepared, interpretation);
+        return new TarotReadingResponse(
+                prepared.sessionId(),
+                prepared.trimmedQuestion(),
+                prepared.spreadLabel(),
+                prepared.cards(),
+                interpretation
+        );
+    }
 
-            for (int i = 0; i < drawnCards.size(); i++) {
-                DrawnCard drawn = drawnCards.get(i);
-                TarotSpreadPositionEntity pos = i < positions.size() ? positions.get(i) : null;
+    /**
+     * 已认证用户流式占卜入口（SSE）：前置完成校验与抽牌并立即下发 {@code meta} 事件，
+     * 随后逐块实时推送模型生成的 {@code delta} 文本与最终 {@code done} 落库汇总。
+     *
+     * @param request         占卜请求参数
+     * @param headerSessionId 请求头会话 ID
+     * @param currentUser     当前已认证用户
+     * @param clientIp        客户端 IP
+     * @param endpoint        请求接口路径
+     * @return SSE 事件发射器
+     */
+    public SseEmitter streamReadForUser(
+            TarotReadingRequest request,
+            String headerSessionId,
+            AuthenticatedUser currentUser,
+            String clientIp,
+            String endpoint
+    ) {
+        if (request == null || request.question() == null || request.question().isBlank()) {
+            throw new IllegalArgumentException(AgentConstant.ERROR_QUESTION_BLANK.getValue());
+        }
+        aiUsageGuardService.checkRateLimit(currentUser, clientIp, endpoint);
+        String boundUserId = currentUser != null ? String.valueOf(currentUser.userId()) : null;
+        TarotReadingRequest boundRequest = new TarotReadingRequest(
+                request.question(),
+                request.spreadType(),
+                request.cardCount(),
+                request.sessionId(),
+                boundUserId
+        );
+        PreparedReading prepared = prepareReading(boundRequest, headerSessionId, boundUserId, currentUser);
 
-                TarotSessionCardEntity sessionCard = new TarotSessionCardEntity();
-                sessionCard.setTarotSessionId(session.getId());
-                sessionCard.setCardId(drawn.entity().getId());
-                sessionCard.setPositionIndex(i + 1);
-                sessionCard.setPositionName(
-                        pos != null ? pos.getPositionName() : AgentConstant.POSITION_NAME_FORMAT.getValue().formatted(i + 1)
-                );
-                sessionCard.setPositionMeaning(pos != null ? pos.getPositionMeaning() : null);
-                sessionCard.setReversed(drawn.reversed());
-                sessionCard.setKeywordsSnapshot(drawn.keywordsSnapshot());
-                sessionCardMapper.insert(sessionCard);
-            }
-
-            insertMessage(session.getId(), MessageRole.USER, prompt, 1);
-            insertMessage(session.getId(), MessageRole.ASSISTANT, interpretation, 1);
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        AtomicBoolean emitterClosed = new AtomicBoolean(false);
+        AtomicReference<Disposable> subRef = new AtomicReference<>();
+        emitter.onCompletion(() -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
+        });
+        emitter.onTimeout(() -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
+            safeCompleteEmitter(emitter);
+        });
+        emitter.onError(ex -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
         });
 
-        List<TarotCard> cards = drawnCards.stream().map(DrawnCard::toCard).toList();
-        return new TarotReadingResponse(sessionId, trimmedQuestion, spreadLabel, cards, interpretation);
+        sendSseEvent(
+                emitter,
+                emitterClosed,
+                subRef,
+                ApiPathConstant.SSE_EVENT_META,
+                Map.of(
+                        ApiPathConstant.KEY_SESSION_ID, prepared.sessionId(),
+                        "question", prepared.trimmedQuestion(),
+                        "spreadType", prepared.spreadLabel(),
+                        "cards", prepared.cards()
+                )
+        );
+
+        StringBuilder accumulated = new StringBuilder();
+        AtomicReference<ChatUsage> usageRef = new AtomicReference<>();
+        AtomicReference<Msg> finalMsgRef = new AtomicReference<>();
+        long startNs = System.nanoTime();
+
+        Disposable disposable = tarotAgent.streamEvents(prepared.prompt(), prepared.runtimeContext())
+                .subscribe(
+                        event -> {
+                            if (event instanceof TextBlockDeltaEvent deltaEvent) {
+                                String delta = deltaEvent.getDelta();
+                                if (delta != null && !delta.isEmpty()) {
+                                    accumulated.append(delta);
+                                    sendSseEvent(
+                                            emitter,
+                                            emitterClosed,
+                                            subRef,
+                                            ApiPathConstant.SSE_EVENT_DELTA,
+                                            Map.of("delta", delta)
+                                    );
+                                }
+                            } else if (event instanceof ModelCallEndEvent endEvent) {
+                                if (endEvent.getUsage() != null) {
+                                    usageRef.set(endEvent.getUsage());
+                                }
+                            } else if (event instanceof AgentResultEvent resultEvent) {
+                                Msg resultMsg = resultEvent.getResult();
+                                finalMsgRef.set(resultMsg);
+                                if (usageRef.get() == null && resultMsg != null && resultMsg.getChatUsage() != null) {
+                                    usageRef.set(resultMsg.getChatUsage());
+                                }
+                            }
+                        },
+                        err -> {
+                            log.error("流式占卜生成异常: {}", err.getMessage(), err);
+                            if (prepared.acquiredDailyAiSingle() && currentUser != null && accumulated.isEmpty()) {
+                                dailySingleDrawService.releaseDailyAiSingleQuota(currentUser.userId());
+                            }
+                            if (!emitterClosed.get()) {
+                                sendSseEvent(
+                                        emitter,
+                                        emitterClosed,
+                                        subRef,
+                                        ApiPathConstant.SSE_EVENT_ERROR,
+                                        Map.of(AgentConstant.FIELD_ERROR, AiGuardConstant.ERROR_INTERNAL_STATE.getValue())
+                                );
+                                emitterClosed.set(true);
+                                safeCompleteEmitter(emitter);
+                            }
+                        },
+                        () -> {
+                            long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
+                            String interpretation = !accumulated.isEmpty()
+                                    ? accumulated.toString()
+                                    : extractText(finalMsgRef.get());
+                            ChatUsage usage = usageRef.get();
+                            if (currentUser != null) {
+                                aiUsageGuardService.recordUsage(
+                                        currentUser,
+                                        clientIp,
+                                        endpoint,
+                                        usage,
+                                        prepared.prompt(),
+                                        interpretation,
+                                        durationMs
+                                );
+                            }
+                            persistReadingResult(prepared, interpretation);
+                            Map<String, Integer> usageMap = buildUsageSummary(
+                                    usage,
+                                    prepared.prompt(),
+                                    interpretation
+                            );
+                            sendSseEvent(
+                                    emitter,
+                                    emitterClosed,
+                                    subRef,
+                                    ApiPathConstant.SSE_EVENT_DONE,
+                                    Map.of(
+                                            ApiPathConstant.KEY_SESSION_ID, prepared.sessionId(),
+                                            "interpretation", interpretation,
+                                            "usage", usageMap
+                                    )
+                            );
+                            emitterClosed.set(true);
+                            safeCompleteEmitter(emitter);
+                        }
+                );
+        subRef.set(disposable);
+        return emitter;
     }
 
     /**
@@ -505,22 +624,167 @@ public class TarotReadingService {
             );
         }
 
-        Integer roundNo = transactionTemplate.execute(status -> {
-            TarotSessionMessageEntity lastMsg = sessionMessageMapper.selectOne(
-                    new LambdaQueryWrapper<TarotSessionMessageEntity>()
-                            .eq(TarotSessionMessageEntity::getTarotSessionId, session.getId())
-                            .orderByDesc(TarotSessionMessageEntity::getRoundNo)
-                            .orderByDesc(TarotSessionMessageEntity::getId)
-                            .last(AuthConstant.SQL_LIMIT_1)
+        Integer roundNo = persistChatRound(session, message, replyText);
+        return new TarotChatResponse(sessionId, roundNo, message, replyText);
+    }
+
+    /**
+     * 已认证用户流式多轮追问入口（SSE），前置校验归属权限与频控并逐块下发追问回复。
+     *
+     * @param request         追问请求
+     * @param headerSessionId 请求头会话 ID
+     * @param currentUser     当前已认证用户
+     * @param clientIp        客户端 IP
+     * @param endpoint        请求接口路径
+     * @return SSE 事件发射器
+     */
+    public SseEmitter streamChatForUser(
+            TarotChatRequest request,
+            String headerSessionId,
+            AuthenticatedUser currentUser,
+            String clientIp,
+            String endpoint
+    ) {
+        String sessionId = firstNonBlank(request != null ? request.sessionId() : null, headerSessionId);
+        if (sessionId == null) {
+            throw new IllegalArgumentException(AgentConstant.ERROR_SESSION_ID_BLANK.getValue());
+        }
+        String message = request != null ? trimToNull(request.message()) : null;
+        if (message == null) {
+            throw new IllegalArgumentException(AgentConstant.ERROR_MESSAGE_BLANK.getValue());
+        }
+        if (message.length() > AgentConstant.MAX_CHAT_MESSAGE_LENGTH) {
+            throw new IllegalArgumentException(
+                    AgentConstant.ERROR_MESSAGE_TOO_LONG.getValue().formatted(AgentConstant.MAX_CHAT_MESSAGE_LENGTH)
             );
-            int nextRound = lastMsg != null && lastMsg.getRoundNo() != null ? lastMsg.getRoundNo() + 1 : 1;
-            insertMessage(session.getId(), MessageRole.USER, message, nextRound);
-            insertMessage(session.getId(), MessageRole.ASSISTANT, replyText, nextRound);
-            sessionMapper.updateById(session);
-            return nextRound;
+        }
+        TarotSessionEntity session = findSessionOrThrow(sessionId);
+        assertOwnership(session, currentUser);
+        aiUsageGuardService.checkRateLimit(currentUser, clientIp, endpoint);
+
+        String agentUserId = currentUser != null && session.getUserId() != null
+                ? String.valueOf(session.getUserId())
+                : (currentUser != null ? String.valueOf(currentUser.userId()) : AgentConstant.DEFAULT_GUEST_USER_ID);
+        String aggregatedContextInput = currentUser != null
+                ? buildChatContextForTokenEstimate(session.getId(), message)
+                : message;
+        RuntimeContext runtimeContext = RuntimeContext.builder()
+                .userId(agentUserId)
+                .sessionId(sessionId)
+                .build();
+
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        AtomicBoolean emitterClosed = new AtomicBoolean(false);
+        AtomicReference<Disposable> subRef = new AtomicReference<>();
+        emitter.onCompletion(() -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
+        });
+        emitter.onTimeout(() -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
+            safeCompleteEmitter(emitter);
+        });
+        emitter.onError(ex -> {
+            emitterClosed.set(true);
+            disposeQuietly(subRef.get());
         });
 
-        return new TarotChatResponse(sessionId, roundNo != null ? roundNo : 1, message, replyText);
+        sendSseEvent(
+                emitter,
+                emitterClosed,
+                subRef,
+                ApiPathConstant.SSE_EVENT_META,
+                Map.of(ApiPathConstant.KEY_SESSION_ID, sessionId)
+        );
+
+        StringBuilder accumulated = new StringBuilder();
+        AtomicReference<ChatUsage> usageRef = new AtomicReference<>();
+        AtomicReference<Msg> finalMsgRef = new AtomicReference<>();
+        long startNs = System.nanoTime();
+
+        Disposable disposable = tarotAgent.streamEvents(message, runtimeContext)
+                .subscribe(
+                        event -> {
+                            if (event instanceof TextBlockDeltaEvent deltaEvent) {
+                                String delta = deltaEvent.getDelta();
+                                if (delta != null && !delta.isEmpty()) {
+                                    accumulated.append(delta);
+                                    sendSseEvent(
+                                            emitter,
+                                            emitterClosed,
+                                            subRef,
+                                            ApiPathConstant.SSE_EVENT_DELTA,
+                                            Map.of("delta", delta)
+                                    );
+                                }
+                            } else if (event instanceof ModelCallEndEvent endEvent) {
+                                if (endEvent.getUsage() != null) {
+                                    usageRef.set(endEvent.getUsage());
+                                }
+                            } else if (event instanceof AgentResultEvent resultEvent) {
+                                Msg resultMsg = resultEvent.getResult();
+                                finalMsgRef.set(resultMsg);
+                                if (usageRef.get() == null && resultMsg != null && resultMsg.getChatUsage() != null) {
+                                    usageRef.set(resultMsg.getChatUsage());
+                                }
+                            }
+                        },
+                        err -> {
+                            log.error("流式追问生成异常: {}", err.getMessage(), err);
+                            if (!emitterClosed.get()) {
+                                sendSseEvent(
+                                        emitter,
+                                        emitterClosed,
+                                        subRef,
+                                        ApiPathConstant.SSE_EVENT_ERROR,
+                                        Map.of(AgentConstant.FIELD_ERROR, AiGuardConstant.ERROR_INTERNAL_STATE.getValue())
+                                );
+                                emitterClosed.set(true);
+                                safeCompleteEmitter(emitter);
+                            }
+                        },
+                        () -> {
+                            long durationMs = (System.nanoTime() - startNs) / 1_000_000L;
+                            String replyText = !accumulated.isEmpty()
+                                    ? accumulated.toString()
+                                    : extractText(finalMsgRef.get());
+                            ChatUsage usage = usageRef.get();
+                            if (currentUser != null) {
+                                aiUsageGuardService.recordUsage(
+                                        currentUser,
+                                        clientIp,
+                                        endpoint,
+                                        usage,
+                                        aggregatedContextInput,
+                                        replyText,
+                                        durationMs
+                                );
+                            }
+                            int roundNo = persistChatRound(session, message, replyText);
+                            Map<String, Integer> usageMap = buildUsageSummary(
+                                    usage,
+                                    aggregatedContextInput,
+                                    replyText
+                            );
+                            sendSseEvent(
+                                    emitter,
+                                    emitterClosed,
+                                    subRef,
+                                    ApiPathConstant.SSE_EVENT_DONE,
+                                    Map.of(
+                                            ApiPathConstant.KEY_SESSION_ID, sessionId,
+                                            "roundNo", roundNo,
+                                            "reply", replyText,
+                                            "usage", usageMap
+                                    )
+                            );
+                            emitterClosed.set(true);
+                            safeCompleteEmitter(emitter);
+                        }
+                );
+        subRef.set(disposable);
+        return emitter;
     }
 
     /**
@@ -936,11 +1200,256 @@ public class TarotReadingService {
 
         String basePrompt = AgentConstant.TAROT_USER_PROMPT_TEMPLATE.getValue()
                 .formatted(question, spreadLabel, cardLines);
-        String knowledgeRef = tarotKnowledgeService.buildDrawnCardsReference(cards);
+        String knowledgeRef = tarotKnowledgeService.buildCompactDrawnCardsReference(cards, question);
         if (knowledgeRef == null || knowledgeRef.isBlank()) {
             return basePrompt;
         }
         return basePrompt + "\n\n" + RagConstant.PROMPT_RAG_SECTION_HEADER + "\n" + knowledgeRef;
+    }
+
+    /**
+     * 前置准备一次完整占卜所需的参数校验、牌阵定位、配额抢占、抽牌与精简提示词构建。
+     *
+     * @param request         占卜请求
+     * @param headerSessionId 请求头会话 ID
+     * @param headerUserId    请求头用户 ID
+     * @param guardUser       当前受防护认证用户
+     * @return 准备完成的占卜上下文对象
+     */
+    private PreparedReading prepareReading(
+            TarotReadingRequest request,
+            String headerSessionId,
+            String headerUserId,
+            AuthenticatedUser guardUser
+    ) {
+        if (request == null || request.question() == null || request.question().isBlank()) {
+            throw new IllegalArgumentException(AgentConstant.ERROR_QUESTION_BLANK.getValue());
+        }
+        String trimmedQuestion = request.question().trim();
+        if (trimmedQuestion.length() > AgentConstant.MAX_QUESTION_LENGTH) {
+            throw new IllegalArgumentException(
+                    AgentConstant.ERROR_QUESTION_TOO_LONG.getValue().formatted(AgentConstant.MAX_QUESTION_LENGTH)
+            );
+        }
+        String sessionId = resolveNewSessionId(request.sessionId(), headerSessionId);
+        String agentUserId = resolveAgentUserId(request.userId(), headerUserId, null);
+        Long dbUserId = resolveDbUserId(agentUserId);
+
+        String requestedSpread = request.resolvedSpreadType();
+        TarotSpreadEntity spread = findEnabledSpread(requestedSpread);
+        List<TarotSpreadPositionEntity> positions = spread == null
+                ? List.of()
+                : spreadPositionMapper.selectList(
+                        new LambdaQueryWrapper<TarotSpreadPositionEntity>()
+                                .eq(TarotSpreadPositionEntity::getSpreadId, spread.getId())
+                                .orderByAsc(TarotSpreadPositionEntity::getPositionIndex)
+                );
+
+        int cardCount;
+        if (spread != null) {
+            // 预设牌阵严格锁定牌阵规定张数，防止恶意传入 cardCount=78 膨胀 Prompt Token
+            cardCount = spread.getCardCount();
+        } else {
+            cardCount = request.resolvedCardCount();
+            if (cardCount > AgentConstant.MAX_CUSTOM_CARD_COUNT) {
+                throw new IllegalArgumentException(
+                        AgentConstant.ERROR_CUSTOM_CARD_COUNT_EXCEEDED.getValue()
+                                .formatted(AgentConstant.MAX_CUSTOM_CARD_COUNT)
+                );
+            }
+        }
+        DeckScope deckScope = spread != null && spread.getDeckScope() != null
+                ? spread.getDeckScope()
+                : DeckScope.FULL_78;
+        String spreadLabel = spread != null ? spread.getName() : requestedSpread;
+
+        boolean acquiredDailyAiSingle = false;
+        if (guardUser != null
+                && spread != null
+                && AgentConstant.SPREAD_CODE_SINGLE_CARD.equalsIgnoreCase(spread.getCode())) {
+            if (!dailySingleDrawService.tryAcquireDailyAiSingleQuota(guardUser.userId())) {
+                throw new ResponseStatusException(
+                        HttpStatus.TOO_MANY_REQUESTS,
+                        AgentConstant.ERROR_DAILY_AI_SINGLE_ALREADY_DRAWN.getValue()
+                );
+            }
+            acquiredDailyAiSingle = true;
+        }
+
+        List<DrawnCard> drawnCards = tarotDeckService.drawCardEntities(cardCount, deckScope);
+        String prompt = buildPrompt(trimmedQuestion, spreadLabel, drawnCards, positions);
+        RuntimeContext runtimeContext = RuntimeContext.builder()
+                .userId(agentUserId)
+                .sessionId(sessionId)
+                .build();
+        List<TarotCard> cards = drawnCards.stream().map(DrawnCard::toCard).toList();
+        return new PreparedReading(
+                trimmedQuestion,
+                sessionId,
+                dbUserId,
+                spread,
+                positions,
+                spreadLabel,
+                drawnCards,
+                cards,
+                prompt,
+                runtimeContext,
+                acquiredDailyAiSingle
+        );
+    }
+
+    /**
+     * 在事务中持久化首轮占卜会话、抽牌明细与问答消息。
+     *
+     * @param prepared       前置占卜上下文
+     * @param interpretation 完整 AI 解读文本
+     */
+    private void persistReadingResult(PreparedReading prepared, String interpretation) {
+        transactionTemplate.executeWithoutResult(status -> {
+            TarotSessionEntity session = new TarotSessionEntity();
+            session.setSessionId(prepared.sessionId());
+            session.setUserId(prepared.dbUserId());
+            session.setSpreadId(prepared.spread() != null ? prepared.spread().getId() : null);
+            session.setQuestion(prepared.trimmedQuestion());
+            session.setSummary(abbreviate(interpretation, AgentConstant.SUMMARY_MAX_LENGTH));
+            session.setStatus(SessionStatus.ACTIVE);
+            sessionMapper.insert(session);
+
+            for (int i = 0; i < prepared.drawnCards().size(); i++) {
+                DrawnCard drawn = prepared.drawnCards().get(i);
+                TarotSpreadPositionEntity pos = i < prepared.positions().size() ? prepared.positions().get(i) : null;
+
+                TarotSessionCardEntity sessionCard = new TarotSessionCardEntity();
+                sessionCard.setTarotSessionId(session.getId());
+                sessionCard.setCardId(drawn.entity().getId());
+                sessionCard.setPositionIndex(i + 1);
+                sessionCard.setPositionName(
+                        pos != null ? pos.getPositionName() : AgentConstant.POSITION_NAME_FORMAT.getValue().formatted(i + 1)
+                );
+                sessionCard.setPositionMeaning(pos != null ? pos.getPositionMeaning() : null);
+                sessionCard.setReversed(drawn.reversed());
+                sessionCard.setKeywordsSnapshot(drawn.keywordsSnapshot());
+                sessionCardMapper.insert(sessionCard);
+            }
+
+            insertMessage(session.getId(), MessageRole.USER, prepared.prompt(), 1);
+            insertMessage(session.getId(), MessageRole.ASSISTANT, interpretation, 1);
+        });
+    }
+
+    /**
+     * 在事务中持久化单轮追问用户提问与 AI 回复并返回轮次号。
+     *
+     * @param session   占卜会话实体
+     * @param message   用户追问内容
+     * @param replyText AI 回复文本
+     * @return 当前追问轮次号
+     */
+    private int persistChatRound(TarotSessionEntity session, String message, String replyText) {
+        Integer roundNo = transactionTemplate.execute(status -> {
+            TarotSessionMessageEntity lastMsg = sessionMessageMapper.selectOne(
+                    new LambdaQueryWrapper<TarotSessionMessageEntity>()
+                            .eq(TarotSessionMessageEntity::getTarotSessionId, session.getId())
+                            .orderByDesc(TarotSessionMessageEntity::getRoundNo)
+                            .orderByDesc(TarotSessionMessageEntity::getId)
+                            .last(AuthConstant.SQL_LIMIT_1)
+            );
+            int nextRound = lastMsg != null && lastMsg.getRoundNo() != null ? lastMsg.getRoundNo() + 1 : 1;
+            insertMessage(session.getId(), MessageRole.USER, message, nextRound);
+            insertMessage(session.getId(), MessageRole.ASSISTANT, replyText, nextRound);
+            sessionMapper.updateById(session);
+            return nextRound;
+        });
+        return roundNo != null ? roundNo : 1;
+    }
+
+    /**
+     * 构造返回给 SSE 完成事件的 Token 用量摘要映射。
+     *
+     * @param usage      大模型返回的真实用量（可为 {@code null}）
+     * @param promptText 提示词文本（回退估算用）
+     * @param replyText  回复文本（回退估算用）
+     * @return 用量统计映射
+     */
+    private Map<String, Integer> buildUsageSummary(ChatUsage usage, String promptText, String replyText) {
+        boolean hasReal = usage != null && (usage.getInputTokens() > 0 || usage.getOutputTokens() > 0);
+        int promptTokens = hasReal ? Math.max(usage.getInputTokens(), 0) : aiUsageGuardService.estimateTokens(promptText);
+        int completionTokens = hasReal ? Math.max(usage.getOutputTokens(), 0) : aiUsageGuardService.estimateTokens(replyText);
+        int cachedTokens = hasReal ? Math.max(usage.getCachedTokens(), 0) : 0;
+        return Map.of(
+                "promptTokens", promptTokens,
+                "completionTokens", completionTokens,
+                "cachedTokens", cachedTokens,
+                "totalTokens", promptTokens + completionTokens
+        );
+    }
+
+    /**
+     * 向客户端安全发送单条 SSE 事件；若连接已断开则标记关闭并释放上游模型订阅。
+     *
+     * @param emitter   SSE 发射器
+     * @param closed    关闭状态原子标记
+     * @param subRef    上游订阅引用
+     * @param eventName SSE 事件名
+     * @param payload   事件载荷对象
+     */
+    private void sendSseEvent(
+            SseEmitter emitter,
+            AtomicBoolean closed,
+            AtomicReference<Disposable> subRef,
+            String eventName,
+            Object payload
+    ) {
+        if (closed.get()) {
+            return;
+        }
+        try {
+            emitter.send(SseEmitter.event().name(eventName).data(payload));
+        } catch (Exception ex) {
+            closed.set(true);
+            disposeQuietly(subRef.get());
+        }
+    }
+
+    /**
+     * 容错完成 SSE 发射器。
+     *
+     * @param emitter SSE 发射器
+     */
+    private void safeCompleteEmitter(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 安全释放 Reactor 订阅。
+     *
+     * @param disposable 订阅句柄
+     */
+    private void disposeQuietly(Disposable disposable) {
+        if (disposable != null && !disposable.isDisposed()) {
+            disposable.dispose();
+        }
+    }
+
+    /**
+     * 占卜前置准备上下文内部记录。
+     */
+    private record PreparedReading(
+            String trimmedQuestion,
+            String sessionId,
+            Long dbUserId,
+            TarotSpreadEntity spread,
+            List<TarotSpreadPositionEntity> positions,
+            String spreadLabel,
+            List<DrawnCard> drawnCards,
+            List<TarotCard> cards,
+            String prompt,
+            RuntimeContext runtimeContext,
+            boolean acquiredDailyAiSingle
+    ) {
     }
 
     /**

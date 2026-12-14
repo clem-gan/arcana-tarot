@@ -106,6 +106,11 @@ public enum ApiPathConstant {
     public static final String TAROT_DRAW = "/draw";
 
     /**
+     * 每日单牌今日状态查询相对路径。
+     */
+    public static final String TAROT_DRAW_DAILY = "/draw/daily";
+
+    /**
      * 牌库查询接口相对路径。
      */
     public static final String TAROT_CARDS = "/cards";
@@ -176,6 +181,11 @@ public enum ApiPathConstant {
     public static final String FULL_TAROT_DRAW = API_TAROT_BASE + TAROT_DRAW;
 
     /**
+     * 公开接口全路径：每日单牌今日状态。
+     */
+    public static final String FULL_TAROT_DRAW_DAILY = API_TAROT_BASE + TAROT_DRAW_DAILY;
+
+    /**
      * 公开接口全路径通配：知识库检索。
      */
     public static final String FULL_TAROT_KNOWLEDGE_WILDCARD = API_TAROT_BASE + "/knowledge/**";
@@ -221,9 +231,19 @@ public enum ApiPathConstant {
     public static final String ORACLE_INVOKE = "/invoke";
 
     /**
+     * 隐匿 AI 流式占卜解牌相对路径（SSE）。
+     */
+    public static final String ORACLE_INVOKE_STREAM = "/invoke/stream";
+
+    /**
      * 隐匿 AI 多轮追问相对路径。
      */
     public static final String ORACLE_CONTINUE = "/continue";
+
+    /**
+     * 隐匿 AI 流式多轮追问相对路径（SSE）。
+     */
+    public static final String ORACLE_CONTINUE_STREAM = "/continue/stream";
 
     /**
      * 隐匿 AI 占卜全路径。
@@ -231,9 +251,19 @@ public enum ApiPathConstant {
     public static final String FULL_ORACLE_INVOKE = API_ORACLE_BASE + ORACLE_INVOKE;
 
     /**
+     * 隐匿 AI 流式占卜全路径。
+     */
+    public static final String FULL_ORACLE_INVOKE_STREAM = API_ORACLE_BASE + ORACLE_INVOKE_STREAM;
+
+    /**
      * 隐匿 AI 追问全路径。
      */
     public static final String FULL_ORACLE_CONTINUE = API_ORACLE_BASE + ORACLE_CONTINUE;
+
+    /**
+     * 隐匿 AI 流式追问全路径。
+     */
+    public static final String FULL_ORACLE_CONTINUE_STREAM = API_ORACLE_BASE + ORACLE_CONTINUE_STREAM;
 
     /**
      * 管理员后台接口基础路径。
@@ -399,6 +429,41 @@ public enum ApiPathConstant {
      * 请求来源页请求头名称。
      */
     public static final String HEADER_REFERER = "Referer";
+
+    /**
+     * 禁用反向代理缓冲的响应头名称。
+     */
+    public static final String HEADER_ACCEL_BUFFERING = "X-Accel-Buffering";
+
+    /**
+     * 响应头开关值：关闭。
+     */
+    public static final String VALUE_NO = "no";
+
+    /**
+     * SSE 响应防缓存头值。
+     */
+    public static final String VALUE_NO_CACHE = "no-cache, no-transform";
+
+    /**
+     * SSE 事件类型：抽牌与会话元数据。
+     */
+    public static final String SSE_EVENT_META = "meta";
+
+    /**
+     * SSE 事件类型：大模型增量文本块。
+     */
+    public static final String SSE_EVENT_DELTA = "delta";
+
+    /**
+     * SSE 事件类型：流式生成完成与用量汇总。
+     */
+    public static final String SSE_EVENT_DONE = "done";
+
+    /**
+     * SSE 事件类型：流式异常通知。
+     */
+    public static final String SSE_EVENT_ERROR = "error";
 
     /**
      * Bearer 令牌认证头前缀。

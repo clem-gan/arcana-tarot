@@ -168,7 +168,37 @@ public enum RagConstant {
     /**
      * 默认智能体最大迭代次数。
      */
-    public static final int DEFAULT_MAX_ITERS = 3;
+    public static final int DEFAULT_MAX_ITERS = 1;
+
+    /**
+     * 默认是否开启流式响应。
+     */
+    public static final boolean DEFAULT_STREAM_ENABLED = true;
+
+    /**
+     * 默认单次大模型最大输出 Token 上限。
+     */
+    public static final int DEFAULT_MAX_TOKENS = 650;
+
+    /**
+     * 多轮追问滑动窗口默认保留的最近对话轮数。
+     */
+    public static final int DEFAULT_MAX_HISTORY_ROUNDS = 4;
+
+    /**
+     * 小牌阵（1~3 张牌）注入定向牌义摘要的字符上限。
+     */
+    public static final int COMPACT_REF_LEN_SMALL_SPREAD = 90;
+
+    /**
+     * 中牌阵（4~5 张牌）注入定向牌义摘要的字符上限。
+     */
+    public static final int COMPACT_REF_LEN_MEDIUM_SPREAD = 60;
+
+    /**
+     * 小牌阵定向分场景行动指引摘要的字符上限。
+     */
+    public static final int COMPACT_SCENARIO_LEN = 60;
 
     /**
      * 默认模型温度系数。

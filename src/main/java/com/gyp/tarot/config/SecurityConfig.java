@@ -6,6 +6,7 @@ import com.gyp.tarot.enums.UserRole;
 import com.gyp.tarot.security.AntiCrawlerFilter;
 import com.gyp.tarot.security.RedisTokenAuthenticationFilter;
 import com.gyp.tarot.security.SiteAccessTrackingFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -122,6 +123,7 @@ public class SecurityConfig {
                                 writeJsonError(response, HttpServletResponse.SC_FORBIDDEN, AuthConstant.ERROR_ADMIN_REQUIRED.getValue()))
                 )
                 .authorizeHttpRequests(auth -> auth
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(ApiPathConstant.API_HEALTH, ApiPathConstant.ERROR_PATH).permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 ApiPathConstant.PAGE_ROOT,
@@ -144,6 +146,7 @@ public class SecurityConfig {
                                 ApiPathConstant.FULL_TAROT_SPREADS,
                                 ApiPathConstant.FULL_TAROT_SPREADS_WILDCARD,
                                 ApiPathConstant.FULL_TAROT_DRAW,
+                                ApiPathConstant.FULL_TAROT_DRAW_DAILY,
                                 ApiPathConstant.FULL_TAROT_KNOWLEDGE_WILDCARD
                         ).permitAll()
                         .requestMatchers(ApiPathConstant.API_ADMIN_WILDCARD).hasRole(UserRole.ADMIN.name())

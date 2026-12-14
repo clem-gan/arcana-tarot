@@ -63,9 +63,10 @@
 ## 二、核心特性与模块设计
 
 - **纯代码塔罗牌面绘制引擎**：不依赖外部图片资源，由 `tarot-card-art.js` 与 `tarot-cards.css` 动态生成 78 张牌（22 张大阿卡纳意象徽章 + 56 张小阿卡纳点数网格与宫廷符号）以及 3D 翻牌与逆位旋转动效。
-- **AgentScope Java 多轮记忆与 RAG**：基于 `ReActAgent`、`PostgresAgentStateStore`（按 `(userId, sessionId)` 隔离与持久化状态）以及 `SimpleKnowledge` 实现可追问的多轮占卜推演。
+- **每日单牌一次限额**：离线单牌抽取（`GET /api/tarot/draw?count=1`）与已登录 AI 单牌牌阵（`single_card`）均按自然日限制每日一次（游客双重绑定 `X-Device-Id` 与来源 IP，已登录用户绑定 `userId`，Redis 定时至次日 `00:00`；页面刷新自动回显今日已抽结果并锁定重抽按钮，AI 调用失败自动退还配额）。
+- **AgentScope Java 多轮记忆与端到端 SSE 流式输出**：基于 `ReActAgent`、`PostgresAgentStateStore`（按 `(userId, sessionId)` 隔离与持久化状态）以及 `SimpleKnowledge` 实现多轮追问；提供 `/api/v1/arcana/oracle/invoke/stream` 与 `/continue/stream` 真流式接口（`text/event-stream`），首字毫秒级响应并在 `done` 事件中结算真实 `ChatUsage` Token 与入库，同时保留同步接口兼容。
 - **双模式嵌入检索**：支持零外部模型成本的本地 384 维中文哈希嵌入（`local-hash` + `memory`），也可一键切换为 `openai-compatible` 嵌入模型配合 PostgreSQL `pgvector` 持久化向量存储。
-- **权限分层与 AI 隐匿网关**：游客开放单牌抽取与 78 牌 RAG 典籍；全部 AI 占卜及追问必须登录后调用隐匿路由 `/api/v1/arcana/oracle/**`，杜绝未授权消耗模型额度。
+- **权限分层与 AI 隐匿网关**：游客开放每日单牌与 78 牌 RAG 典籍；全部 AI 占卜及追问必须登录后调用隐匿路由 `/api/v1/arcana/oracle/**`，杜绝未授权消耗模型额度。
 
 ---
 
@@ -73,17 +74,17 @@
 
 ```mermaid
 flowchart LR
-    U["用户浏览器 / 客户端"] -->|"HTTPS / TLS 1.3 (Nginx)"| F1["RedisTokenAuthenticationFilter<br/>Bearer 令牌与用户上下文"]
+    U["用户浏览器 / 客户端"] -->|"HTTPS / TLS 1.3 (Nginx · SSE proxy_buffering off)"| F1["RedisTokenAuthenticationFilter<br/>Bearer 令牌与用户上下文"]
     F1 --> F2["AntiCrawlerFilter<br/>黑名单 · 蜜罐 · UA · 突发频控"]
     F2 --> F3["SiteAccessTrackingFilter<br/>PV / UV / VisitorId 采集"]
-    F3 --> C1["TarotController<br/>公共牌库 · 单牌抽取 · RAG 检索"]
-    F3 --> C2["OracleController<br/>隐匿 AI 网关 · X-Oracle-Ticket"]
+    F3 --> C1["TarotController<br/>公共牌库 · 每日单牌(1次/日) · RAG 检索"]
+    F3 --> C2["OracleController<br/>隐匿 AI 网关 · X-Oracle-Ticket · 同步 / SSE 流式"]
     F3 --> C3["AuthController / AdminController<br/>注册登录 · Halo 后台管理"]
-    C2 --> S["TarotReadingService<br/>AgentScope ReActAgent"]
-    S --> RAG["TarotKnowledgeService<br/>80 篇 Markdown / SimpleKnowledge"]
-    S --> LLM["DeepSeek / DashScope LLM API<br/>返回真实 ChatUsage Token"]
+    C2 --> S["TarotReadingService<br/>AgentScope ReActAgent + TarotContextWindowHook"]
+    S --> RAG["TarotKnowledgeService<br/>80 篇 Markdown / 精简上下文组装"]
+    S --> LLM["DeepSeek / DashScope LLM API<br/>流式输出 delta + 真实 ChatUsage Token"]
     S --> PG[("PostgreSQL 14+<br/>业务表 · Flyway V1~V6 · 会话状态")]
-    F1 --> RD[("Redis 6+<br/>令牌 · 验证码 · 限流 · 分布式锁")]
+    F1 --> RD[("Redis 6+<br/>令牌 · 验证码 · 每日单牌锁 · 限流 · 分布式锁")]
     C2 --> GUARD["AiUsageGuardService<br/>Token 审计与 SMTP 异常告警"]
 ```
 
@@ -144,8 +145,8 @@ reversed_keywords: 鲁莽、逃避、盲目冒进
 ```
 
 ### 3. 知识库运行与检索机制
-- **直查与展示**：前端访问 `GET /api/tarot/knowledge/cards/{code}` 或 `GET /api/tarot/knowledge/doc?key=...`（支持含 `/` 的 `rag_doc_key`），直接读取对应文档的结构化字段与 5 大章节，无需走大模型即可在游客单牌抽取与 78 牌典籍抽屉中呈现专业解析。
-- **语义召回与 AI 注入**：多牌阵 AI 解牌前，`TarotReadingService` 根据用户问题、抽到的牌面及正逆位状态，从 `SimpleKnowledge` 召回最相关片段注入上下文；管理员可在 `/admin`「RAG 知识库」页面随时点击「重建向量索引」或进行中文语义命中率测试。
+- **直查与展示（完整 5 章节）**：前端访问 `GET /api/tarot/knowledge/cards/{code}` 或 `GET /api/tarot/knowledge/doc?key=...`（支持含 `/` 的 `rag_doc_key`），直接读取对应文档的结构化字段与全部 5 大章节，无需走大模型即可在游客每日单牌与 78 牌典籍抽屉中呈现专业解析。
+- **AI 解牌精简注入（降本增效）**：为降低多牌阵上下文 Token 消耗，默认关闭 Agent 通用 RAG 二次注入（`tarot.agent.attach-agent-generic-rag=false`），统一由 `TarotKnowledgeService.buildCompactDrawnCardsReference(cards, question)` 按牌数与问题场景动态裁剪注入内容（1~3 张牌仅注入所抽正/逆位摘要与最匹配场景要点；4~5 张仅注入正/逆位核心摘要；6~10 张大牌阵仅保留牌面与牌位元信息）；管理员仍可在 `/admin`「RAG 知识库」页面随时点击「重建向量索引」或进行中文语义命中率测试。
 
 ---
 
@@ -179,18 +180,21 @@ reversed_keywords: 鲁莽、逃避、盲目冒进
 
 1. **隐匿 AI 网关与单次票据（`X-Oracle-Ticket`）**
    - 开启 `hide-legacy-paths=true` 后，旧显式路径 `/api/tarot/reading` 与 `/chat` 对已认证用户返回 `404`。
-   - 前端调用 `/api/v1/arcana/oracle/invoke` 或 `/continue` 前必须先申请有效期 60 秒的一次性 `X-Oracle-Ticket`（Redis `GET + DEL` Lua 脚本原子消费，重放即拦截并审计）。
-2. **真实 LLM API Token 审计与邮件告警**
-   - `TarotReadingService` 从 AgentScope `Msg.getChatUsage()` 读取大模型返回的真实 `inputTokens` 与 `outputTokens` 落库 `ai_usage_logs`（仅在底层模型或桩模型未提供 `usage` 时回退到本地估算）。
-   - 支持单用户每分钟/小时、全站每分钟调用限流，以及单次 / 10 分钟 / 单日 Token 突增自动发送 HTML 邮件告警至管理员邮箱（内置告警冷却锁防轰炸）。
-3. **反爬虫检查过滤链与管理员黑名单（`AntiCrawlerFilter` + `AntiCrawlerService`）**
+   - 前端调用同步路径 `/api/v1/arcana/oracle/invoke` / `/continue` 或流式路径 `/invoke/stream` / `/continue/stream` 前，均须先申请有效期 60 秒的一次性 `X-Oracle-Ticket`（Redis `GET + DEL` Lua 脚本原子消费，重放即拦截并审计）。
+2. **LLM Token 深度降本与流式断连保护**
+   - **消除重复注入与上下文裁剪**：默认关闭通用 RAG 二次挂载（`attach-agent-generic-rag=false`），首轮仅注入方向感知且按场景裁剪后的精简牌面参考；多轮追问通过 `TarotContextWindowHook` 在 `PreReasoningEvent` 拦截历史消息，自动剥离首轮 RAG 附录（`【参考牌面深度解析知识库】`）并启用滑动窗口（保留系统提示词 + 首轮锚点 + 最近 `max-history-rounds=4` 轮对话）。
+   - **单步直出与输出封顶**：`max-iters=1` 跳过多余工具循环，`max-tokens=650` 控制单次输出长度，配合 `stream=true` 端到端 SSE 输出（`meta -> delta -> done / error`）；客户端中途断开时立即释放上游 Reactor 流连接，防止后台空跑消耗 Token。
+3. **每日单牌一次限额与真实 Token 审计告警**
+   - **每日单牌限额**：`DailySingleDrawService` 基于 Redis 自然日（有效期至次日 `00:00`）控制离线单牌抽取与 AI `single_card` 牌阵每天仅限 1 次，重复抽取返回 `HTTP 429`；游客同时校验 `X-Device-Id` 与 IP 双维配额，前端通过 `GET /api/tarot/draw/daily` 恢复今日已抽牌面并禁用按钮。
+   - **真实 Token 审计与邮件告警**：`TarotReadingService` 在同步返回与 SSE `done` 阶段从 AgentScope `Msg.getChatUsage()` 读取大模型真实 `inputTokens` 与 `outputTokens` 落库 `ai_usage_logs`（仅未返回 `usage` 时回退本地估算）；支持单用户每分钟/小时、全站每分钟限流，以及单次 / 10 分钟 / 单日 Token 突增自动发送 HTML 邮件告警至管理员邮箱（内置冷却锁防轰炸）。
+4. **反爬虫检查过滤链与管理员黑名单（`AntiCrawlerFilter` + `AntiCrawlerService`）**
    - **四道检查防线**：
      1. **黑名单拦截**：实时核对内存快照中的生效 `IP` 与 `DEVICE` 黑名单（同步识别客户端 `X-Device-Id`、`X-Visitor-Id` 及服务端哈希指纹 `fp_...`），过期条目自动忽略，命中后累加 `hit_count` 并返回 `HTTP 403`。
      2. **敏感蜜罐路径探测**：直接拦截对 `/.env`、`/.git`、`/wp-login.php`、`/phpmyadmin`、`/actuator` 等扫描路径的试探。
      3. **User-Agent 签名过滤**：拦截空 UA 以及 `python-requests`、`scrapy`、`curl/`、`wget`、`sqlmap`、`HeadlessChrome`、`selenium`、`playwright`、`puppeteer` 等自动化/扫描器客户端特征。
      4. **双维度突发频控与自动拉黑**：分别对来源 IP 与主设备 ID 统计 10 秒与 1 分钟滑动窗口请求数；10 分钟内违规达阈值自动将来源 IP 临时加入黑名单（`AUTO_BANNED`）。
    - **管理员自助防护**：管理员可在 `/admin`「🕷️ 爬虫与黑名单」面板或「访问统计 / AI 防护」表格中一键或手动拉黑/解封指定 IP 或设备，且接口拒绝拉黑管理员自己当前使用的 IP 或设备。
-4. **认证与注册防护**
+5. **认证与注册防护**
    - `POST /api/auth/email/code` 统一响应防范邮箱枚举，叠加单 IP/全站小时发信上限与先占冷却锁再发信机制。
    - `POST /api/auth/register` 对用户名与昵称实施保留词拦截（如 `admin`、`root`、`system`、`管理员`、`官方`、`客服` 等）及现存 `ADMIN` 账号/昵称碰撞检测，统一返回 `HTTP 400 {"error":"昵称不可用"}` 而不误伤邮箱字段。
 
@@ -214,15 +218,15 @@ tarot/
     │   ├── entity/                                # 业务与审计持久化实体（11 张表映射）
     │   ├── enums/                                 # 业务/路径/认证/RAG/AI防护/反爬虫全量常量枚举
     │   ├── mapper/                                # MyBatis-Plus Mapper 接口与聚合统计 SQL
-    │   ├── model/                                 # Java Record 请求 DTO 与响应视图
-    │   ├── rag/                                   # 本地哈希向量模型、文档切片解析器与知识模型
+    │   ├── model/                                 # Java Record 请求 DTO 与响应视图（含 DailySingleDrawStatusView）
+    │   ├── rag/                                   # 本地哈希向量模型、TarotContextWindowHook 与知识模型
     │   ├── security/                              # RedisTokenAuthFilter、AntiCrawlerFilter、SiteAccessTrackingFilter
-    │   └── service/                               # 占卜、抽牌、RAG、认证、邮件、AI防护、反爬虫与后台分析服务
+    │   └── service/                               # 占卜、抽牌、每日单牌限额、RAG、认证、邮件、AI防护、反爬虫与后台分析服务
     └── resources/
         ├── application.yml                        # 主配置（所有密钥与环境开关由环境变量注入）
         ├── db/migration/                          # Flyway V1 ~ V6 数据库迁移脚本
         ├── knowledge/tarot/                       # 80 篇中文 Markdown 塔罗牌义与解牌指南知识库
-        └── static/                                # 前台（index.html + app.js/css + 牌面引擎）与后台（admin.html）
+        └── static/                                # 前台（index.html + api.js/app.js/app.css 流式渲染 + 牌面引擎）与后台（admin.html）
 ```
 
 ---
@@ -236,6 +240,11 @@ tarot/
 | `DEEPSEEK_API_KEY` | 无（必填） | DeepSeek API 密钥（或切换为 DashScope 配置） |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 模型接口基地址 |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | 默认对话模型名称 |
+| `AGENT_MAX_ITERS` | `1` | Agent 最大推理迭代轮数（单步直出降低冗余 Token） |
+| `AGENT_STREAM` | `true` | 是否启用底层大模型流式输出 |
+| `AGENT_MAX_TOKENS` | `650` | 单次 AI 回复最大输出 Token 上限 |
+| `AGENT_MAX_HISTORY_ROUNDS` | `4` | 多轮追问滑动窗口保留的历史对话轮数 |
+| `AGENT_ATTACH_GENERIC_RAG` | `false` | 是否额外向 ReActAgent 挂载通用 RAG（默认关闭防重复注入） |
 | `DB_URL` | `jdbc:postgresql://127.0.0.1:5432/tarot` | PostgreSQL 连接地址 |
 | `DB_USERNAME` | `tarot` | 数据库用户名 |
 | `DB_PASSWORD` | 无（必填） | 数据库密码 |
@@ -279,7 +288,7 @@ UPDATE users SET role = 'ADMIN' WHERE username = '<your_admin_username>';
 
 ### 3. 生产环境部署要点（Nginx + HTTPS + Systemd）
 1. **进程托管**：配置 `systemd` 服务以 `127.0.0.1:8080` 守护运行，并绑定 `postgresql` 与 `redis-server` 开机自启。
-2. **HTTPS 反向代理**：使用 Nginx + Let's Encrypt 启用 TLS 1.2/1.3 与 HTTP->HTTPS `301` 重定向，代理层覆盖写入 `X-Real-IP` 与 `X-Forwarded-For`，并在 `.env` 中设置 `AI_GUARD_TRUST_PROXY_HEADERS=true`。
+2. **HTTPS 反向代理与 SSE 流式配置**：使用 Nginx + Let's Encrypt 启用 TLS 1.2/1.3 与 HTTP->HTTPS `301` 重定向，代理层覆盖写入 `X-Real-IP` 与 `X-Forwarded-For`，并在 `.env` 中设置 `AI_GUARD_TRUST_PROXY_HEADERS=true`；针对 `/api/v1/arcana/oracle/` 路由需配置 `proxy_buffering off;`、`proxy_cache off;`、`chunked_transfer_encoding on;` 与 `proxy_read_timeout 180s;`（且 Spring Security 放行 `DispatcherType.ASYNC`），避免网关缓冲导致 SSE 流式输出阻塞。
 
 ---
 
@@ -290,10 +299,11 @@ UPDATE users SET role = 'ADMIN' WHERE username = '<your_admin_username>';
 | 健康检查 | `GET /api/health` | 公开（豁免反爬） | 返回 `{status, service}` |
 | 用户认证 | `POST /api/auth/email/code` / `register/code` | 公开 | 发送登录/注册 6 位 HTML 邮件验证码（防枚举） |
 | 注册登录 | `POST /api/auth/register` / `login` / `login/email` | 公开 | 注册（含保留词保护）、密码登录、邮箱验证码登录 |
-| 牌库抽牌 | `GET /api/tarot/cards` / `spreads` / `draw` | 公开 | 78 张牌元信息、5 大牌阵及游客单牌抽取 |
+| 牌库抽牌 | `GET /api/tarot/cards` / `spreads` / `draw` / `draw/daily` | 公开 | 78 张牌元信息、5 大牌阵、每日单牌抽取（1 次/日）及今日状态查询 |
 | 知识直查 | `GET /api/tarot/knowledge/cards/{code}` / `doc?key=...` / `search` | 公开 | 单牌 5 章节深层解析与中文语义检索 |
 | 隐匿 AI | `GET /api/v1/arcana/oracle/ticket` | 已登录 | 签发 60 秒单次有效 `X-Oracle-Ticket` |
-| AI 解牌 | `POST /api/v1/arcana/oracle/invoke` / `continue` | 已登录+单次票据 | 执行牌阵解牌或延续会话追问并记录真实 Token |
+| AI 解牌 | `POST /api/v1/arcana/oracle/invoke` / `continue` | 已登录+单次票据 | 同步执行牌阵解牌或延续会话追问并记录真实 Token |
+| AI 流式 | `POST /api/v1/arcana/oracle/invoke/stream` / `continue/stream` | 已登录+单次票据 | SSE 实时流式解牌与追问（`meta`/`delta`/`done`/`error` 事件） |
 | 个人档案 | `GET/DELETE /api/tarot/sessions/{sessionId}` | 已登录 | 查看个人历史占卜会话与清理记录 |
 | 后台统计 | `GET /api/admin/analytics/overview` / `logs` / `ai-usage` | 管理员 | 仪表盘趋势、全站访问流水与 AI Token 日志 |
 | 后台审计 | `GET/DELETE /api/admin/sessions` / `users` | 管理员 | 全用户占卜问答详情抽屉与用户封禁/角色管理 |

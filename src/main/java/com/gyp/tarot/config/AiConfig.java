@@ -2,6 +2,7 @@ package com.gyp.tarot.config;
 
 import com.gyp.tarot.enums.AgentConstant;
 import com.gyp.tarot.enums.RagConstant;
+import com.gyp.tarot.rag.TarotContextWindowHook;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.GenerateOptions;
 import io.agentscope.core.model.Model;
@@ -42,9 +43,7 @@ public class AiConfig {
     @Bean
     @ConditionalOnMissingBean(Model.class)
     public Model tarotModel(TarotAgentProperties properties) {
-        GenerateOptions options = GenerateOptions.builder()
-                .temperature(properties.getTemperature())
-                .build();
+        GenerateOptions options = buildGenerateOptions(properties);
         if (RagConstant.PROVIDER_DASHSCOPE.equalsIgnoreCase(properties.getProvider())) {
             return DashScopeChatModel.builder()
                     .apiKey(properties.getApiKey())
@@ -120,13 +119,14 @@ public class AiConfig {
                 .name(properties.getName())
                 .sysPrompt(AgentConstant.TAROT_SYSTEM_PROMPT.getValue())
                 .model(tarotModel)
-                .generateOptions(GenerateOptions.builder().temperature(properties.getTemperature()).build())
+                .generateOptions(buildGenerateOptions(properties))
+                .hook(new TarotContextWindowHook(properties.getMaxHistoryRounds()))
                 .stateStore(agentStateStore)
                 .conflictPolicy(ConflictPolicy.APPEND_MERGE)
                 .maxIters(properties.getMaxIters());
 
         SimpleKnowledge knowledge = knowledgeProvider.getIfAvailable();
-        if (ragProperties.isEnabled() && knowledge != null) {
+        if (properties.isAttachAgentGenericRag() && ragProperties.isEnabled() && knowledge != null) {
             builder.knowledge(knowledge)
                     .ragMode(RAGMode.GENERIC)
                     .retrieveConfig(RetrieveConfig.builder()
@@ -135,5 +135,21 @@ public class AiConfig {
                             .build());
         }
         return builder.build();
+    }
+
+    /**
+     * 统一构建模型采样参数，包含温度、流式开关及单次最大输出 Token 硬上限。
+     *
+     * @param properties 智能体配置属性
+     * @return 生成选项对象
+     */
+    private GenerateOptions buildGenerateOptions(TarotAgentProperties properties) {
+        GenerateOptions.Builder optBuilder = GenerateOptions.builder()
+                .temperature(properties.getTemperature())
+                .stream(properties.isStream());
+        if (properties.getMaxTokens() > 0) {
+            optBuilder.maxTokens(properties.getMaxTokens());
+        }
+        return optBuilder.build();
     }
 }

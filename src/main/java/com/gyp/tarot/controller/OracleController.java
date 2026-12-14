@@ -11,6 +11,9 @@ import com.gyp.tarot.security.AuthenticatedUser;
 import com.gyp.tarot.service.AiUsageGuardService;
 import com.gyp.tarot.service.TarotReadingService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.Map;
 
@@ -133,6 +137,70 @@ public class OracleController {
         String endpoint = ApiPathConstant.FULL_ORACLE_CONTINUE;
         aiUsageGuardService.verifyAndConsumeTicket(currentUser, oracleTicket, clientIp, endpoint);
         return tarotReadingService.chatForUser(request, headerSessionId, currentUser, clientIp, endpoint);
+    }
+
+    /**
+     * 受单次凭证与频控保护的流式 AI 塔罗占卜解牌入口（SSE 逐字推送）。
+     *
+     * @param currentUser     当前已认证用户主体
+     * @param request         占卜请求参数
+     * @param headerSessionId 请求头中可选的会话 ID
+     * @param oracleTicket    一次性调用凭证请求头
+     * @param servletRequest  HTTP 请求对象
+     * @param servletResponse HTTP 响应对象
+     * @return SSE 事件流发射器
+     */
+    @PostMapping(value = ApiPathConstant.ORACLE_INVOKE_STREAM, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter invokeStream(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @RequestBody TarotReadingRequest request,
+            @RequestHeader(value = AgentConstant.HEADER_SESSION_ID, required = false) String headerSessionId,
+            @RequestHeader(value = HEADER_ORACLE_TICKET, required = false) String oracleTicket,
+            HttpServletRequest servletRequest,
+            HttpServletResponse servletResponse
+    ) {
+        prepareSseHeaders(servletResponse);
+        String clientIp = extractClientIp(servletRequest, aiGuardProperties.isTrustProxyHeaders());
+        String endpoint = ApiPathConstant.FULL_ORACLE_INVOKE_STREAM;
+        aiUsageGuardService.verifyAndConsumeTicket(currentUser, oracleTicket, clientIp, endpoint);
+        return tarotReadingService.streamReadForUser(request, headerSessionId, currentUser, clientIp, endpoint);
+    }
+
+    /**
+     * 受单次凭证与频控保护的流式 AI 多轮追问入口（SSE 逐字推送）。
+     *
+     * @param currentUser     当前已认证用户主体
+     * @param request         多轮追问请求参数
+     * @param headerSessionId 请求头中可选的会话 ID
+     * @param oracleTicket    一次性调用凭证请求头
+     * @param servletRequest  HTTP 请求对象
+     * @param servletResponse HTTP 响应对象
+     * @return SSE 事件流发射器
+     */
+    @PostMapping(value = ApiPathConstant.ORACLE_CONTINUE_STREAM, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter continueStream(
+            @AuthenticationPrincipal AuthenticatedUser currentUser,
+            @RequestBody TarotChatRequest request,
+            @RequestHeader(value = AgentConstant.HEADER_SESSION_ID, required = false) String headerSessionId,
+            @RequestHeader(value = HEADER_ORACLE_TICKET, required = false) String oracleTicket,
+            HttpServletRequest servletRequest,
+            HttpServletResponse servletResponse
+    ) {
+        prepareSseHeaders(servletResponse);
+        String clientIp = extractClientIp(servletRequest, aiGuardProperties.isTrustProxyHeaders());
+        String endpoint = ApiPathConstant.FULL_ORACLE_CONTINUE_STREAM;
+        aiUsageGuardService.verifyAndConsumeTicket(currentUser, oracleTicket, clientIp, endpoint);
+        return tarotReadingService.streamChatForUser(request, headerSessionId, currentUser, clientIp, endpoint);
+    }
+
+    /**
+     * 设置禁止代理层缓冲与防缓存的 SSE 响应头，保证浏览器端逐块实时接收流式内容。
+     *
+     * @param response HTTP 响应对象
+     */
+    private void prepareSseHeaders(HttpServletResponse response) {
+        response.setHeader(ApiPathConstant.HEADER_ACCEL_BUFFERING, ApiPathConstant.VALUE_NO);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, ApiPathConstant.VALUE_NO_CACHE);
     }
 
     /**

@@ -133,7 +133,17 @@ public enum AgentConstant {
     /**
      * 自定义牌阵抽牌张数超出上限时的错误提示模板。
      */
-    ERROR_CUSTOM_CARD_COUNT_EXCEEDED("自定义牌阵抽牌数量不能超过 %d 张");
+    ERROR_CUSTOM_CARD_COUNT_EXCEEDED("自定义牌阵抽牌数量不能超过 %d 张"),
+
+    /**
+     * 每日单牌每日仅限一次错误提示。
+     */
+    ERROR_DAILY_SINGLE_ALREADY_DRAWN("每日单牌每天仅可抽取一次，今日已抽取，请明日再来"),
+
+    /**
+     * AI 单牌每日指引每日仅限一次错误提示。
+     */
+    ERROR_DAILY_AI_SINGLE_ALREADY_DRAWN("单牌每日指引每天仅可抽取一次，今日已使用，请明日再来或切换其他牌阵");
 
     /**
      * 占卜问题最大允许字符数。
@@ -204,6 +214,21 @@ public enum AgentConstant {
      * 未登录访客默认在 AgentScope 中使用的用户标识。
      */
     public static final String DEFAULT_GUEST_USER_ID = "guest";
+
+    /**
+     * 预设单牌牌阵编码标识。
+     */
+    public static final String SPREAD_CODE_SINGLE_CARD = "single_card";
+
+    /**
+     * Redis 键前缀：每日离线单牌配额与今日牌面缓存。
+     */
+    public static final String REDIS_DAILY_SINGLE_PREFIX = "tarot:daily:single:";
+
+    /**
+     * Redis 键前缀：登录用户每日 AI 单牌指引配额。
+     */
+    public static final String REDIS_DAILY_AI_SINGLE_PREFIX = "tarot:daily:ai_single:";
 
     /**
      * 请求头：会话标识。
