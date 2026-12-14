@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARCANA Console · 类 Halo 后台管理控制台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/tarot-cards.css" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body>
+  <!-- 管理员登录门户 -->
+  <div id="adminLoginGate" class="login-gate">
+    <div class="login-card">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
+        <div class="sidebar-logo">✦</div>
+        <span style="font-weight:600;color:var(--halo-muted);">ARCANA CONSOLE</span>
+      </div>
+      <h1>管理员控制台登录</h1>
+      <p>仅限 <code>ROLE_ADMIN</code> 账号访问网站访问统计、用户问答审计与 AI 安全防护面板。</p>
+      <form id="adminLoginForm">
+        <div style="margin-bottom:12px;">
+          <label style="display:block;font-size:12.5px;color:var(--halo-muted);margin-bottom:5px;">管理员账号</label>
+          <input class="halo-input" id="adminUsername" style="width:100%;" required placeholder="请输入管理员账号" />
+        </div>
+        <div style="margin-bottom:16px;">
+          <label style="display:block;font-size:12.5px;color:var(--halo-muted);margin-bottom:5px;">密码</label>
+          <input class="halo-input" id="adminPassword" type="password" style="width:100%;" required placeholder="输入管理员密码" />
+        </div>
+        <button class="halo-btn halo-btn-primary" style="width:100%;" type="submit">登录控制台</button>
+      </form>
+      <div style="margin-top:14px;text-align:center;">
+        <a href="/" style="font-size:12.5px;color:var(--halo-muted);">← 返回前台首页</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 类 Halo 后台主体 -->
+  <div id="adminShell" class="console-shell" style="display:none;">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="sidebar-logo">✦</div>
+        <span>ARCANA 控制台</span>
+      </div>
+      <nav class="sidebar-nav">
+        <div class="sidebar-group-label">概览与流量</div>
+        <button class="side-btn is-active" data-sec="dashboard">📊 仪表盘</button>
+        <button class="side-btn" data-sec="analytics">🌐 网站访问统计</button>
+        <div class="sidebar-group-label">内容与用户</div>
+        <button class="side-btn" data-sec="sessions">💬 占卜问答记录</button>
+        <button class="side-btn" data-sec="users">👥 用户与权限</button>
+        <div class="sidebar-group-label">智能与安全</div>
+        <button class="side-btn" data-sec="ai-guard">🛡️ AI 防护与 Token</button>
+        <button class="side-btn" data-sec="anti-crawler">🕷️ 爬虫与黑名单</button>
+        <button class="side-btn" data-sec="knowledge">📚 RAG 知识库</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div style="font-size:12px;color:var(--halo-muted);" id="adminOperatorInfo">管理员</div>
+        <a class="halo-btn halo-btn-sm" href="/">访问前台首页</a>
+        <button class="halo-btn halo-btn-sm" id="adminLogoutBtn">退出登录</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title" id="topbarTitle">仪表盘 · 网站运营与 AI 防护总览</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <select class="halo-select" id="trendDaysSelect" style="padding:5px 10px;font-size:12.5px;">
+            <option value="7">近 7 天趋势</option>
+            <option value="14">近 14 天趋势</option>
+            <option value="30">近 30 天趋势</option>
+          </select>
+          <button class="halo-btn halo-btn-sm" id="globalRefreshBtn">刷新数据</button>
+        </div>
+      </header>
+
+      <main class="content-body">
+        <!-- 1. 仪表盘 -->
+        <section id="sec-dashboard" class="admin-section is-active">
+          <div class="kpi-grid" id="dashboardKpis"></div>
+
+          <div class="charts-grid">
+            <div class="halo-card">
+              <div class="toolbar-row">
+                <strong>访问 PV / UV 与占卜趋势</strong>
+                <span class="halo-badge is-blue">实时统计</span>
+              </div>
+              <div id="trendChartBox"></div>
+            </div>
+            <div class="halo-card">
+              <div class="toolbar-row">
+                <strong>牌阵使用分布与热门路径</strong>
+              </div>
+              <div id="spreadAndPathsBox"></div>
+            </div>
+          </div>
+
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <strong>最新用户占卜提问与回答摘要</strong>
+              <button class="halo-btn halo-btn-sm" id="jumpSessionsBtn">查看全部问答 →</button>
+            </div>
+            <div class="table-wrap" id="recentSessionsTable"></div>
+          </div>
+        </section>
+
+        <!-- 2. 占卜问答记录 -->
+        <section id="sec-sessions" class="admin-section">
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <div class="filter-row">
+                <input class="halo-input" id="sessionKeywordInput" placeholder="搜索问题或回答摘要关键词..." style="width:260px;" />
+                <input class="halo-input" id="sessionUserIdInput" placeholder="按用户 ID 筛选" style="width:130px;" />
+                <button class="halo-btn halo-btn-primary" id="sessionFilterBtn">查询</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="sessionsTableBox"></div>
+            <div class="pager" id="sessionsPager"></div>
+          </div>
+        </section>
+
+        <!-- 3. 网站访问统计 -->
+        <section id="sec-analytics" class="admin-section">
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <div class="filter-row">
+                <input class="halo-input" id="accessPathInput" placeholder="按请求路径过滤（如 /api/tarot）" style="width:260px;" />
+                <button class="halo-btn halo-btn-primary" id="accessFilterBtn">筛选日志</button>
+              </div>
+              <span class="halo-badge">已过滤静态资源与后台自访</span>
+            </div>
+            <div class="table-wrap" id="accessLogsTableBox"></div>
+            <div class="pager" id="accessLogsPager"></div>
+          </div>
+        </section>
+
+        <!-- 4. AI 防护与 Token 监控 -->
+        <section id="sec-ai-guard" class="admin-section">
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <div class="filter-row">
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                  <input type="checkbox" id="aiBlockedOnlyChk" />
+                  <span>仅查看异常拦截记录</span>
+                </label>
+                <button class="halo-btn halo-btn-primary" id="aiLogsRefreshBtn">刷新日志</button>
+              </div>
+              <span class="halo-badge is-warn">隐匿网关 / 单次凭证 / 高频及 Token 突增自动邮件告警</span>
+            </div>
+            <div class="table-wrap" id="aiUsageTableBox"></div>
+            <div class="pager" id="aiUsagePager"></div>
+          </div>
+        </section>
+
+        <!-- 5. 爬虫检查与 IP/设备黑名单 -->
+        <section id="sec-anti-crawler" class="admin-section">
+          <div class="kpi-grid" id="securitySummaryKpis"></div>
+
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <strong>手动新增 IP / 设备黑名单</strong>
+              <span class="halo-badge is-warn">命中后立即返回 HTTP 403 并记入审计日志</span>
+            </div>
+            <form id="blacklistCreateForm" class="filter-row">
+              <select class="halo-select" id="banTargetType">
+                <option value="IP">IP 地址</option>
+                <option value="DEVICE">设备标识 (Device / Visitor ID)</option>
+              </select>
+              <input class="halo-input" id="banTargetValue" required placeholder="输入要拉黑的 IP 或设备 ID" style="width:240px;" />
+              <input class="halo-input" id="banReason" placeholder="封禁原因（可选，如：恶意爬虫扫描）" style="width:230px;" />
+              <select class="halo-select" id="banDurationMinutes">
+                <option value="0">永久封禁</option>
+                <option value="60">封禁 1 小时</option>
+                <option value="1440">封禁 24 小时</option>
+                <option value="10080">封禁 7 天</option>
+                <option value="43200">封禁 30 天</option>
+              </select>
+              <button class="halo-btn halo-btn-primary" type="submit">加入黑名单</button>
+            </form>
+          </div>
+
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <strong>黑名单列表（IP / 设备）</strong>
+              <div class="filter-row">
+                <select class="halo-select" id="blacklistTypeFilter">
+                  <option value="">全部类型</option>
+                  <option value="IP">仅 IP</option>
+                  <option value="DEVICE">仅设备</option>
+                </select>
+                <input class="halo-input" id="blacklistKeywordInput" placeholder="搜索目标值或原因" style="width:190px;" />
+                <button class="halo-btn halo-btn-sm" id="blacklistRefreshBtn" type="button">查询</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="blacklistTableBox"></div>
+            <div class="pager" id="blacklistPager"></div>
+          </div>
+
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <strong>反爬虫拦截与自动封禁审计日志</strong>
+              <div class="filter-row">
+                <select class="halo-select" id="crawlerActionFilter">
+                  <option value="">全部处置动作</option>
+                  <option value="BLOCKED_BLACKLIST">黑名单拦截</option>
+                  <option value="BLOCKED_CRAWLER">爬虫规则拦截</option>
+                  <option value="AUTO_BANNED">多次违规自动封禁</option>
+                </select>
+                <input class="halo-input" id="crawlerKeywordInput" placeholder="搜索 IP / 设备 / 路径 / 原因" style="width:220px;" />
+                <button class="halo-btn halo-btn-sm" id="crawlerRefreshBtn" type="button">查询</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="crawlerLogsTableBox"></div>
+            <div class="pager" id="crawlerLogsPager"></div>
+          </div>
+        </section>
+
+        <!-- 6. RAG 知识库管理 -->
+        <section id="sec-knowledge" class="admin-section">
+          <div class="kpi-grid" id="ragStatsKpis"></div>
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <strong>RAG 知识库索引与语义调试</strong>
+              <button class="halo-btn halo-btn-primary" id="reindexBtn">重建向量索引</button>
+            </div>
+            <div class="filter-row" style="margin-bottom:14px;">
+              <input class="halo-input" id="adminRagQueryInput" placeholder="输入中文语义测试检索命中（如：高塔逆位感情）" style="flex:1;min-width:240px;" />
+              <button class="halo-btn" id="adminRagSearchBtn">测试检索</button>
+            </div>
+            <div id="adminRagHitsBox"></div>
+          </div>
+        </section>
+
+        <!-- 6. 用户与权限管理 -->
+        <section id="sec-users" class="admin-section">
+          <div class="halo-card">
+            <div class="toolbar-row">
+              <div class="filter-row">
+                <input class="halo-input" id="userKeywordInput" placeholder="搜索用户名 / 昵称 / 邮箱" style="width:220px;" />
+                <select class="halo-select" id="userRoleSelect">
+                  <option value="">全部角色</option>
+                  <option value="USER">USER</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+                <select class="halo-select" id="userStatusSelect">
+                  <option value="">全部状态</option>
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="DISABLED">DISABLED</option>
+                </select>
+                <button class="halo-btn halo-btn-primary" id="userFilterBtn">筛选</button>
+              </div>
+            </div>
+            <div class="table-wrap" id="usersTableBox"></div>
+            <div class="pager" id="usersPager"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Halo 滑出抽屉：查看不同用户完整占卜抽牌与问答对话 -->
+  <div class="drawer-mask" id="sessionDrawerMask">
+    <div class="drawer-sheet">
+      <div class="drawer-head">
+        <strong id="drawerTitle">占卜会话与问答详情</strong>
+        <button class="halo-btn halo-btn-sm" id="closeAdminDrawerBtn">关闭</button>
+      </div>
+      <div class="drawer-content" id="adminDrawerContent"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="adminToastStack"></div>
+
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

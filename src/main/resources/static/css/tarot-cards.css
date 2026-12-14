@@ -1,0 +1,226 @@
+/* 塔罗牌面 3D 构造引擎样式：3D 翻牌、逆位倒置、鎏金边框与多尺寸预设 */
+
+.tarot-card-shell {
+  --card-w: 204px;
+  width: var(--card-w);
+  aspect-ratio: 2 / 3.42;
+  perspective: 1200px;
+  position: relative;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.tarot-card-shell.tarot-card--sm {
+  --card-w: 108px;
+}
+
+.tarot-card-shell.tarot-card--md {
+  --card-w: 162px;
+}
+
+.tarot-card-shell.tarot-card--lg {
+  --card-w: 214px;
+}
+
+.tarot-card-shell.is-interactive {
+  cursor: pointer;
+}
+
+.tarot-card-inner {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 0.78s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s ease;
+  border-radius: 6px;
+}
+
+.tarot-card-shell.is-flipped .tarot-card-inner {
+  transform: rotateY(180deg);
+}
+
+.tarot-card-shell.is-interactive:hover .tarot-card-inner {
+  box-shadow: 0 20px 44px rgba(17, 17, 16, 0.2), 0 6px 14px rgba(17, 17, 16, 0.1);
+}
+
+.tarot-card-shell.is-interactive:not(.is-flipped):hover .tarot-card-inner {
+  transform: translateY(-5px) rotateY(7deg);
+}
+
+.tarot-card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(26, 26, 24, 0.16);
+  background: #0e111b;
+  box-shadow: 0 12px 28px rgba(17, 17, 16, 0.14);
+}
+
+.tarot-card-face--back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tarot-card-face--front {
+  transform: rotateY(180deg);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, #161926 0%, #0d1018 100%);
+}
+
+.tarot-card-face svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tarot-art-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.5s ease;
+}
+
+.tarot-card-shell.is-reversed .tarot-art-canvas {
+  transform: rotate(180deg);
+}
+
+.tarot-art-shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    125deg,
+    transparent 20%,
+    rgba(255, 233, 179, 0.12) 45%,
+    rgba(255, 255, 255, 0.05) 50%,
+    transparent 72%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+.tarot-card-shell.is-interactive:hover .tarot-art-shimmer {
+  opacity: 1;
+}
+
+.tarot-card-footer {
+  padding: 7px 8px 8px;
+  background: linear-gradient(180deg, rgba(16, 19, 30, 0.94), rgba(10, 12, 20, 0.98));
+  border-top: 1px solid rgba(212, 175, 106, 0.28);
+  text-align: center;
+  position: relative;
+  z-index: 2;
+}
+
+.tarot-card--sm .tarot-card-footer {
+  padding: 5px 4px 6px;
+}
+
+.tarot-card-title {
+  font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f3e4c3;
+  letter-spacing: 0.06em;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tarot-card--sm .tarot-card-title {
+  font-size: 11px;
+}
+
+.tarot-card-sub {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #9ca4b8;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tarot-card--sm .tarot-card-sub {
+  display: none;
+}
+
+.tarot-orientation-pill {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+}
+
+.tarot-card--sm .tarot-orientation-pill {
+  top: 4px;
+  right: 4px;
+  font-size: 9px;
+  padding: 1px 5px;
+}
+
+.tarot-orientation-pill.is-upright {
+  background: rgba(16, 185, 129, 0.18);
+  color: #86efac;
+  border: 1px solid rgba(134, 239, 172, 0.35);
+}
+
+.tarot-orientation-pill.is-reversed {
+  background: rgba(244, 63, 94, 0.22);
+  color: #fda4af;
+  border: 1px solid rgba(253, 164, 175, 0.42);
+}
+
+.tarot-position-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(11, 13, 20, 0.78);
+  color: #e6c88a;
+  border: 1px solid rgba(212, 175, 106, 0.36);
+  max-width: calc(100% - 68px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tarot-card--sm .tarot-position-chip {
+  top: 4px;
+  left: 4px;
+  font-size: 9px;
+  padding: 1px 5px;
+}
+
+.tarot-back-hint {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #e6c88a;
+  background: rgba(11, 13, 20, 0.82);
+  border: 1px solid rgba(212, 175, 106, 0.35);
+  white-space: nowrap;
+}

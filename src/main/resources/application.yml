@@ -1,0 +1,121 @@
+server:
+  port: 8080 # HTTP 服务监听端口
+
+spring:
+  application:
+    name: tarot # Spring 应用名称
+  config:
+    import: optional:file:.env[.properties] # 自动加载项目根目录 .env
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/tarot}
+    username: ${DB_USERNAME:tarot}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 5s
+  mail:
+    host: ${MAIL_HOST:smtp.163.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+          starttls:
+            enable: false
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+tarot:
+  agent:
+    name: tarot-reader
+    provider: ${AGENT_PROVIDER:deepseek}
+    api-key: ${DEEPSEEK_API_KEY:sk-placeholder}
+    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+    model: ${DEEPSEEK_MODEL:deepseek-chat}
+    temperature: 0.7
+    max-iters: 3
+    stream: false
+    session:
+      store-type: ${AGENT_SESSION_STORE:postgres}
+      postgres-schema: agentscope
+      postgres-table: agentscope_sessions
+      file-dir: ./data/sessions
+  auth:
+    store-type: ${AUTH_STORE_TYPE:redis}
+    token-ttl-hours: 24
+    sliding-ttl: true
+    require-register-code: ${AUTH_REQUIRE_REGISTER_CODE:true}
+    expose-dev-code: ${AUTH_EXPOSE_DEV_CODE:false}
+    register-code-ttl-minutes: 5
+    register-code-cooldown-seconds: 60
+    max-login-failures: 5
+    login-lock-minutes: 15
+    email-code-ip-limit-per-hour: ${AUTH_EMAIL_IP_LIMIT:10}
+    email-code-global-limit-per-hour: ${AUTH_EMAIL_GLOBAL_LIMIT:100}
+    register-ip-limit-per-hour: ${AUTH_REGISTER_IP_LIMIT:10}
+    reserved-names: ${AUTH_RESERVED_NAMES:}
+  mail:
+    enabled: ${MAIL_ENABLED:true}
+    from: ${MAIL_FROM:${MAIL_USERNAME:}}
+    from-name: 塔罗占卜系统
+  rag:
+    enabled: ${RAG_ENABLED:true}
+    embedding-provider: ${RAG_EMBEDDING_PROVIDER:local-hash}
+    embedding-api-key: ${RAG_EMBEDDING_API_KEY:}
+    embedding-base-url: ${RAG_EMBEDDING_BASE_URL:}
+    embedding-model: ${RAG_EMBEDDING_MODEL:text-embedding-v3}
+    dimensions: ${RAG_DIMENSIONS:384}
+    store-type: ${RAG_STORE_TYPE:memory}
+    pgvector-schema: ${RAG_PGVECTOR_SCHEMA:agentscope}
+    pgvector-table: ${RAG_PGVECTOR_TABLE:tarot_rag_documents}
+    retrieve-limit: 4
+    score-threshold: 0.15
+  ai-guard:
+    enabled: ${AI_GUARD_ENABLED:true}
+    hide-legacy-paths: ${AI_GUARD_HIDE_LEGACY_PATHS:true}
+    require-ticket: ${AI_GUARD_REQUIRE_TICKET:true}
+    ticket-ttl-seconds: 60
+    user-calls-per-minute: ${AI_GUARD_USER_PER_MIN:5}
+    user-calls-per-hour: ${AI_GUARD_USER_PER_HOUR:30}
+    global-calls-per-minute: ${AI_GUARD_GLOBAL_PER_MIN:20}
+    alert-calls-per-minute: ${AI_GUARD_ALERT_PER_MIN:10}
+    alert-single-call-tokens: ${AI_GUARD_ALERT_SINGLE_TOKENS:4000}
+    alert-tokens-per-10-min: ${AI_GUARD_ALERT_10M_TOKENS:20000}
+    alert-daily-tokens: ${AI_GUARD_ALERT_DAILY_TOKENS:100000}
+    alert-cooldown-minutes: ${AI_GUARD_ALERT_COOLDOWN_MINUTES:15}
+    alert-email: ${AI_GUARD_ALERT_EMAIL:}
+    ticket-calls-per-minute: ${AI_GUARD_TICKET_PER_MIN:15}
+    trust-proxy-headers: ${AI_GUARD_TRUST_PROXY_HEADERS:false}
+  anti-crawler:
+    enabled: ${ANTI_CRAWLER_ENABLED:true}
+    block-empty-user-agent: ${ANTI_CRAWLER_BLOCK_EMPTY_UA:true}
+    block-suspicious-ua: ${ANTI_CRAWLER_BLOCK_SUSPICIOUS_UA:true}
+    max-requests-per-10-seconds: ${ANTI_CRAWLER_MAX_10S:25}
+    max-requests-per-minute: ${ANTI_CRAWLER_MAX_1M:90}
+    auto-ban-threshold: ${ANTI_CRAWLER_AUTO_BAN_THRESHOLD:3}
+    auto-ban-minutes: ${ANTI_CRAWLER_AUTO_BAN_MINUTES:60}
+
+logging:
+  level:
+    com.gyp.tarot: INFO # 当前项目包路径下的日志输出级别

@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARCANA · 塔罗秘境 · 传统伟特典籍与占卜平台</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/css/tarot-cards.css" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="is-home">
+  <header class="site-header">
+    <div class="header-inner">
+      <button class="brand" id="brandHome" type="button" aria-label="返回首页">
+        <span class="brand-title">ARCANA<sup class="brand-tm">™</sup></span>
+        <span class="brand-sub">塔罗秘境 · 七八典籍</span>
+      </button>
+
+      <nav class="header-nav" aria-label="主导航">
+        <button class="nav-btn" data-view="single" type="button">每日单牌</button>
+        <button class="nav-btn" data-view="reading" type="button">多牌占卜</button>
+        <button class="nav-btn" data-view="library" type="button">七八典籍</button>
+        <button class="nav-btn" data-view="history" type="button">占卜档案</button>
+      </nav>
+
+      <div class="header-actions">
+        <a class="header-link" id="adminPortalBtn" href="/admin" style="display:none;">控制台</a>
+        <span class="header-user" id="userBadge" style="display:none;"></span>
+        <button class="header-link" id="logoutBtn" type="button" style="display:none;">退出</button>
+        <button class="auth-trigger" id="openAuthBtn" type="button">
+          <span class="auth-avatar" aria-hidden="true">○</span>
+          <span>登录</span>
+          <span class="auth-dot">·</span>
+          <span class="auth-muted">访客</span>
+        </button>
+        <button class="theme-btn" id="themeToggleBtn" type="button" title="切换深浅主题" aria-label="切换深浅主题">◐</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 1. 首页：仿 Ouranic 竖向画廊滚动吸附视图 -->
+  <section id="view-home" class="view-section is-active home-gallery">
+    <aside class="gallery-rail" id="galleryRail" aria-label="功能目录">
+      <button class="rail-item is-active" data-index="0" type="button">每日单牌</button>
+      <button class="rail-item" data-index="1" type="button">多牌占卜</button>
+      <button class="rail-item" data-index="2" type="button">七八典籍</button>
+      <button class="rail-item" data-index="3" type="button">占卜档案</button>
+    </aside>
+
+    <div class="gallery-midline-left" id="galleryLeftCaption">传统伟特 · RAG 典籍</div>
+
+    <div class="gallery-midline-right">
+      <span id="galleryRightTag">免登录查牌义</span>
+      <span class="gallery-num" id="galleryRightNum">01</span>
+    </div>
+
+    <main class="gallery-track" id="galleryTrack" aria-label="核心功能画廊"></main>
+
+    <footer class="gallery-footer">
+      <span>ARCANA · 塔罗秘境 — 传统文化象征研究与自我觉察参考</span>
+    </footer>
+  </section>
+
+  <!-- 2. 每日单牌（仿 Ouranic /liuren 高留白两栏） -->
+  <section id="view-single" class="view-section subpage-wrap">
+    <div class="single-grid">
+      <div class="single-stage" id="singleCardArena">
+        <div class="card-placeholder" id="singleCardPlaceholder">
+          <div class="card-placeholder-mark">01</div>
+          <div class="card-placeholder-text">点击右侧抽取今日一牌</div>
+        </div>
+      </div>
+
+      <div class="single-copy">
+        <div class="eyebrow-code">01 / DAILY CARD</div>
+        <h1 class="page-h1">心中一件事，<br />按此刻抽一张。</h1>
+        <p class="page-lead">
+          默念当下困惑，无放回抽取七十八张伟特牌之一，查看正逆位象义与生活指引。
+        </p>
+
+        <div class="single-actions">
+          <button class="btn-solid" id="guestSingleDrawBtn" type="button">抽取今日单牌</button>
+          <button class="btn-text" id="goMultiReadingLink" type="button">需要多牌阵与 AI 解读 → 多牌占卜</button>
+        </div>
+
+        <p class="quiet-rule">诚意一念 · 无需登录即查正逆位典籍</p>
+      </div>
+    </div>
+
+    <div class="rag-editorial-panel" id="singleRagPanel" style="display:none;">
+      <div class="panel-head-line">
+        <span class="eyebrow-code">RAG CARD KNOWLEDGE</span>
+        <span class="quiet-meta">与七十八牌典籍同步</span>
+      </div>
+      <div id="singleRagCardsGrid" class="rag-cards-grid"></div>
+    </div>
+  </section>
+
+  <!-- 3. 多牌占卜（仿 Ouranic /chart 两栏排盘布局） -->
+  <section id="view-reading" class="view-section subpage-wrap">
+    <div class="reading-grid">
+      <div class="reading-intro">
+        <div class="eyebrow-code">02 / TAROT READING</div>
+        <h1 class="page-h1">起塔罗牌阵</h1>
+        <p class="page-lead">选择牌阵并写下问题，由 AI 结合 RAG 牌面典籍推演解读。</p>
+        <div class="status-note" id="readingAuthTip">AI 解牌与多牌阵需登录后使用</div>
+      </div>
+
+      <div class="reading-form-card">
+        <div class="form-block">
+          <div class="field-label">选择牌阵</div>
+          <div class="spread-list" id="spreadSelectorList"></div>
+        </div>
+
+        <div class="form-block">
+          <label class="field-label" for="questionInput">占卜问题</label>
+          <textarea class="field-textarea" id="questionInput" rows="3" placeholder="清晰描述你当下关心的问题，例如：未来三个月工作转型的关键节点在哪里？"></textarea>
+          <div class="prompt-chips">
+            <button class="chip" data-q="今天我最需要留意的内在课题与行动重心是什么？" type="button">今日锚点</button>
+            <button class="chip" data-q="近期事业发展与转型的关键阻碍和突破口在哪里？" type="button">事业转型</button>
+            <button class="chip" data-q="我和对方当下在这段关系中的真实状态如何？" type="button">亲密关系</button>
+          </div>
+        </div>
+
+        <button class="btn-solid btn-full" id="aiInvokeBtn" type="button">开始占卜 · 查看解读</button>
+      </div>
+    </div>
+
+    <div id="readingResultStage" class="result-stage" style="display:none;">
+      <div class="stage-bar">
+        <div>
+          <strong id="activeSpreadTitle">牌阵结果</strong>
+          <span class="quiet-meta" id="activeSpreadMeta"></span>
+        </div>
+        <button class="btn-outline btn-sm" id="flipAllBtn" type="button" style="display:none;">全部翻开</button>
+      </div>
+
+      <div class="cards-arena" id="cardsArena"></div>
+
+      <div id="aiResultPanel" class="ai-result-panel" style="display:none;">
+        <div class="panel-head-line">
+          <span class="eyebrow-code">AI INTERPRETATION</span>
+          <span class="quiet-meta" id="sessionIdBadge"></span>
+        </div>
+        <div class="markdown-body" id="aiInterpretationBody"></div>
+
+        <div class="chat-box" id="chatFollowupBox" style="display:none;">
+          <div class="chat-thread" id="chatThread"></div>
+          <div class="chat-compose">
+            <input class="field-input" id="chatInput" placeholder="围绕本次牌阵继续追问..." />
+            <button class="btn-solid" id="chatSendBtn" type="button">发送追问</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="ragCardsPanel" class="rag-editorial-panel" style="display:none;">
+        <div class="panel-head-line">
+          <span class="eyebrow-code">DRAWN CARD ARCHIVE</span>
+          <span class="quiet-meta">本局抽牌正逆位详释</span>
+        </div>
+        <div class="rag-cards-grid" id="ragCardsGrid"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 七八典籍（仿 Ouranic /academy 居中搜索与画廊网格） -->
+  <section id="view-library" class="view-section subpage-wrap">
+    <div class="academy-head">
+      <div class="eyebrow-code">03 / ARCANA ACADEMY</div>
+      <h1 class="page-h1">七八牌典籍</h1>
+      <p class="page-lead">检索牌义关键词或牌阵法则，点击牌卡切换正逆位阅读。</p>
+
+      <div class="academy-search">
+        <input class="field-input" id="ragSearchInput" placeholder="搜索牌名、关键词或牌阵（如：高塔逆位、凯尔特十字）…" />
+        <button class="btn-solid" id="ragSearchBtn" type="button">搜索</button>
+      </div>
+    </div>
+
+    <div id="ragSearchResultsWrap" class="rag-hits-wrap" style="display:none;">
+      <div class="panel-head-line">
+        <span class="eyebrow-code">SEARCH HITS</span>
+        <button class="btn-text" id="clearRagSearchBtn" type="button">清除结果</button>
+      </div>
+      <div class="rag-hits-box" id="ragSearchResults"></div>
+    </div>
+
+    <div class="filter-bar">
+      <div class="filter-tabs" id="libraryFilterTabs">
+        <button class="tab-underline is-active" data-filter="ALL" type="button">全部 (78)</button>
+        <button class="tab-underline" data-filter="MAJOR" type="button">大阿卡纳 (22)</button>
+        <button class="tab-underline" data-filter="WANDS" type="button">权杖 (14)</button>
+        <button class="tab-underline" data-filter="CUPS" type="button">圣杯 (14)</button>
+        <button class="tab-underline" data-filter="SWORDS" type="button">宝剑 (14)</button>
+        <button class="tab-underline" data-filter="PENTACLES" type="button">星币 (14)</button>
+      </div>
+      <span class="quiet-meta" id="deckCountBadge">共 78 张</span>
+    </div>
+
+    <div class="deck-grid" id="deckGrid"></div>
+  </section>
+
+  <!-- 5. 占卜档案 -->
+  <section id="view-history" class="view-section subpage-wrap">
+    <div class="history-wrap">
+      <div class="panel-head-line">
+        <div>
+          <div class="eyebrow-code">04 / PERSONAL ARCHIVE</div>
+          <h1 class="page-h1" style="margin-top:6px;">占卜档案</h1>
+        </div>
+        <button class="btn-outline btn-sm" id="refreshHistoryBtn" type="button">刷新</button>
+      </div>
+      <div id="historyContent"></div>
+    </div>
+  </section>
+
+  <!-- 牌面知识详情抽屉（纯白极简出版物排版） -->
+  <div class="drawer-backdrop" id="cardDrawerBackdrop">
+    <div class="drawer-panel">
+      <div class="drawer-head">
+        <h3 id="drawerCardTitle">牌面详情</h3>
+        <div class="drawer-head-actions">
+          <button class="btn-outline btn-sm" id="drawerOrientationBtn" type="button">切换正 / 逆位</button>
+          <button class="btn-outline btn-sm" id="closeDrawerBtn" type="button">关闭</button>
+        </div>
+      </div>
+      <div id="drawerCardBody"></div>
+    </div>
+  </div>
+
+  <!-- 历史会话详情弹窗 -->
+  <div class="modal-backdrop" id="sessionModalBackdrop">
+    <div class="modal-panel modal-panel--wide">
+      <div class="modal-head">
+        <h3>占卜会话档案</h3>
+        <button class="btn-text" id="closeSessionModalBtn" type="button">关闭</button>
+      </div>
+      <div id="sessionModalBody"></div>
+    </div>
+  </div>
+
+  <!-- 登录/注册弹窗（仿 Ouranic 磨砂白遮罩 + 实心黑按钮） -->
+  <div class="modal-backdrop modal-backdrop--frosted" id="authModalBackdrop">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <h3>登录后继续</h3>
+          <p class="modal-sub">保存每一次牌阵推演、AI 解析与多轮追问记录</p>
+        </div>
+        <button class="btn-text" id="closeAuthModalBtn" type="button">返回</button>
+      </div>
+
+      <div class="segmented-tabs">
+        <button class="seg-tab is-active" data-auth-tab="login" type="button">密码登录</button>
+        <button class="seg-tab" data-auth-tab="email" type="button">邮箱验证码</button>
+        <button class="seg-tab" data-auth-tab="register" type="button">注册账号</button>
+      </div>
+
+      <form id="loginForm">
+        <div class="form-group">
+          <input class="field-input" id="loginAccount" required placeholder="用户名或绑定邮箱" />
+        </div>
+        <div class="form-group">
+          <input class="field-input" id="loginPassword" type="password" required placeholder="输入密码" />
+        </div>
+        <button class="btn-solid btn-full" type="submit">立即登录</button>
+      </form>
+
+      <form id="emailLoginForm" style="display:none;">
+        <div class="form-group">
+          <input class="field-input" id="emailLoginAddress" type="email" required placeholder="绑定邮箱" />
+        </div>
+        <div class="form-group input-row">
+          <input class="field-input" id="emailLoginCode" required placeholder="6 位验证码" />
+          <button class="btn-outline" type="button" id="sendLoginCodeBtn">获取验证码</button>
+        </div>
+        <button class="btn-solid btn-full" type="submit">验证并登录</button>
+      </form>
+
+      <form id="registerForm" style="display:none;">
+        <div class="form-group">
+          <input class="field-input" id="regUsername" required placeholder="用户名（3-32 位字母数字或下划线）" />
+        </div>
+        <div class="form-group">
+          <input class="field-input" id="regNickname" placeholder="昵称（可选）" />
+        </div>
+        <div class="form-group">
+          <input class="field-input" id="regEmail" type="email" placeholder="邮箱地址" />
+        </div>
+        <div class="form-group input-row">
+          <input class="field-input" id="regVerifyCode" placeholder="6 位邮箱验证码" />
+          <button class="btn-outline" type="button" id="sendRegCodeBtn">获取验证码</button>
+        </div>
+        <div class="form-group">
+          <input class="field-input" id="regPassword" type="password" required placeholder="设置密码（6-64 位）" />
+        </div>
+        <button class="btn-solid btn-full" type="submit">注册并登录</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-box" id="toastBox"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

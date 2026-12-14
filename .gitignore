@@ -1,0 +1,17 @@
+# 默认忽略根目录一切文件，仅保留 src/main、pom.xml、README.md、.gitignore 与 README 截图目录
+/*
+!/pom.xml
+!/README.md
+!/.gitignore
+!/docs/
+/docs/*
+!/docs/screenshots/
+!/src/
+/src/*
+!/src/main/
+
+# 兜底忽略任意子目录下的编译产物与系统临时文件
+*.class
+*.log
+.DS_Store
+Thumbs.db
