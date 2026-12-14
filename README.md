@@ -4,7 +4,7 @@
   <strong>Spring Boot 4.2 · Java 17 · AgentScope Java 2.0.4 · PostgreSQL · Redis · Flyway · MyBatis-Plus</strong>
 </p>
 
-一个集 **纯 CSS/SVG 78 张韦特塔罗牌动态渲染**、**正逆位 RAG 深度知识文档库**、**AgentScope 多轮记忆推理**、**纯白极简前台（仿 Ouranic 视觉风格）**、**类 Halo 后台管理控制台** 与 **全链路反爬虫/黑名单/Token 成本防护** 于一体的完整全栈项目。
+一个集 **纯 CSS/SVG 78 张韦特塔罗牌动态渲染**、**正逆位 RAG 深度知识文档库**、**AgentScope 多轮记忆推理**、**纯白极简前台**、**独立后台管理控制台** 与 **全链路反爬虫/黑名单/Token 成本防护** 于一体的完整全栈项目。
 
 - 在线演示前台：`https://clementgan.online/`
 - 管理后台入口：`https://clementgan.online/admin`
@@ -29,7 +29,7 @@
 ## 一、页面效果展示
 
 ### 1. 纯白极简首页纵深展廊（默认浅色）
-参照 Ouranic 的极简交互布局，采用 `#ffffff` 纯白背景与 `scroll-snap-type: y mandatory` 纵向吸附画廊，左侧固定中线索引栏（`01`–`04`）通过 `IntersectionObserver` 与 `每日单牌`、`多牌占卜`、`七八典籍`、`占卜档案` 实时联动。
+采用极简交互布局与 `#ffffff` 纯白背景及 `scroll-snap-type: y mandatory` 纵向吸附画廊，左侧固定中线索引栏（`01`–`04`）通过 `IntersectionObserver` 与 `每日单牌`、`多牌占卜`、`七八典籍`、`占卜档案` 实时联动。
 
 ![纯白极简首页展廊](docs/screenshots/home.png)
 
@@ -53,10 +53,10 @@
 
 ![纯白磨砂登录与注册弹窗](docs/screenshots/auth-modal.png)
 
-### 6. 类 Halo 后台管理控制台（`/admin`）
+### 6. 后台管理控制台（`/admin`）
 独立管理端提供仪表盘 PV/UV 趋势图、牌阵分布、全站问答详情抽屉、网站访问明细、AI 调用与真实 Token 监控、**爬虫与 IP/设备黑名单管理**、RAG 索引重建与用户权限控制。
 
-![类 Halo 管理员控制台登录门户](docs/screenshots/admin-console.png)
+![管理员控制台登录门户](docs/screenshots/admin-console.png)
 
 ---
 
@@ -79,7 +79,7 @@ flowchart LR
     F2 --> F3["SiteAccessTrackingFilter<br/>PV / UV / VisitorId 采集"]
     F3 --> C1["TarotController<br/>公共牌库 · 每日单牌(1次/日) · RAG 检索"]
     F3 --> C2["OracleController<br/>隐匿 AI 网关 · X-Oracle-Ticket · 同步 / SSE 流式"]
-    F3 --> C3["AuthController / AdminController<br/>注册登录 · Halo 后台管理"]
+    F3 --> C3["AuthController / AdminController<br/>注册登录 · 后台管理"]
     C2 --> S["TarotReadingService<br/>AgentScope ReActAgent + TarotContextWindowHook"]
     S --> RAG["TarotKnowledgeService<br/>80 篇 Markdown / 精简上下文组装"]
     S --> LLM["DeepSeek / DashScope LLM API<br/>流式输出 delta + 真实 ChatUsage Token"]
